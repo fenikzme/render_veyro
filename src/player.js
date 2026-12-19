@@ -452,30 +452,20 @@ export async function mountPlayer(root, id) {
   quality.addEventListener('change', () => {
     if (hlsQualityMode && hls) {
       const requestedLevel = Number(quality.value);
-      // Switch at the next fragment boundary. currentLevel forces an immediate
-      // buffer flush and can leave mobile browsers stalled while the new level
-      // is fetched; nextLevel preserves the already-buffered playback.
+      // Use loadLevel as the single source of truth for manual selection.
+      // currentLevel/nextLevel force an immediate switch and flush buffered
+      // media; doing that alongside loadLevel can interrupt playback on slow
+      // proxied HLS streams. loadLevel applies the chosen rendition at the
+      // next fragment boundary without discarding already buffered media.
       selectedHlsQuality = requestedLevel;
       const requested = requestedLevel < 0 ? null : hls.levels?.[requestedLevel];
       const requestedLabel = requestedLevel < 0 ? 'Авто' :
         (requested?.height || 'уровень ' + requestedLevel) + 'p';
-      // currentLevel is the Hls.js manual-level switch. loadLevel/nextLevel
-      // alone can be overridden by ABR, so the UI may say 2160p while the
-      // adaptive controller silently returns to a lower rendition.
-      // -1 explicitly restores automatic ABR selection.
-      if (requestedLevel < 0) {
-        hls.currentLevel = -1;
-        hls.loadLevel = -1;
-        hls.nextLevel = -1;
-      } else {
-        hls.currentLevel = requestedLevel;
-        hls.loadLevel = requestedLevel;
-        hls.nextLevel = requestedLevel;
-      }
+      hls.loadLevel = requestedLevel;
       quality.value = String(requestedLevel);
       diag('Запрошено переключение качества HLS', {
-        detail: requestedLabel + ' · current=' + hls.currentLevel +
-          ' · load=' + hls.loadLevel + ' · next=' + hls.nextLevel +
+        detail: requestedLabel + ' · load=' + hls.loadLevel +
+          ' · current=' + hls.currentLevel +
           ' · auto=' + hls.autoLevelEnabled
       });
       return;
