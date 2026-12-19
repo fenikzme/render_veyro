@@ -87,7 +87,8 @@ const server = http.createServer(async (req, res) => {
         return true;
       };
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
-      const viaInvidiousProxy = target.hostname.endsWith('.chocolatemoo53.com') && /^\/videoplayback(?:\/|$)/i.test(target.pathname);
+      const isInvidiousHost = host => host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'inv.nadeko.net' || host === 'invidious.nerdvpn.de' || host === 'invidious.privacyredirect.com';
+      const viaInvidiousProxy = isInvidiousHost(target.hostname) && /^\/videoplayback(?:\/|$)/i.test(target.pathname);
       const requestOrigin = viaInvidiousProxy ? target.origin : 'https://www.youtube.com';
       const headers = {
         'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0',
@@ -124,7 +125,20 @@ const server = http.createServer(async (req, res) => {
         // Invidious HLS playlists point directly at GoogleVideo. Their URLs
         // are signed for the Invidious instance's egress IP; fetch them via
         // that same instance's /videoplayback proxy to avoid HTTP 403.
-        const manifestProxyOrigin = target.origin;
+        // The HLS manifest may itself be hosted on a GoogleVideo edge.
+        // The API response's instance is the only correct proxy origin for
+        // signed chunks; using target.origin sends them straight back to YouTube.
+        let manifestProxyOrigin = target.origin;
+        const instanceParam = url.searchParams.get('instance');
+        if (instanceParam) {
+          try {
+            const instanceUrl = new URL(instanceParam);
+            if (instanceUrl.protocol === 'https:' && isInvidiousHost(instanceUrl.hostname) &&
+                instanceUrl.pathname === '/' && !instanceUrl.search && !instanceUrl.hash) {
+              manifestProxyOrigin = instanceUrl.origin;
+            }
+          } catch {}
+        }
         const relay = value => {
           try {
             let resolved = new URL(value, finalUrl);
