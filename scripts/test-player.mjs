@@ -128,23 +128,36 @@ try {
 
     const quality = root.querySelector('.vp-quality');
     if (quality && !quality.disabled && quality.options.length > 1) {
-      const previous = quality.value;
-      const alternate = Array.from(quality.options).find(option => option.value !== previous);
-      const beforeTime = video.currentTime;
-      const wasPlaying = !video.paused;
-      quality.value = alternate?.value ?? previous;
-      quality.dispatchEvent(new Event('change', { bubbles: true }));
-      // A dropdown value change is not proof of a successful quality switch.
-      // Require the media clock to keep advancing after the switch request.
-      await new Promise(resolve => setTimeout(resolve, 10000));
-      const afterTime = video.currentTime;
-      const mediaError = video.error ? { code: video.error.code, message: video.error.message } : null;
-      result.quality = {
-        previous, selected: quality.value, options: quality.options.length,
-        beforeTime, afterTime, wasPlaying, pausedAfter: video.paused,
-        mediaError,
-        ok: quality.value !== previous && (!wasPlaying || (!video.paused && afterTime > beforeTime + 1))
-      };
+      const numericHeight = option => Number(String(option.textContent || '').match(/(\\d{3,4})p/i)?.[1] || 0);
+      const manualOptions = Array.from(quality.options).filter(option => option.value !== '-1');
+      const highest = [...manualOptions].sort((a, b) => numericHeight(b) - numericHeight(a))[0];
+      const lower = [...manualOptions].filter(option => option.value !== highest?.value)
+        .sort((a, b) => numericHeight(b) - numericHeight(a))[0];
+      const sequence = [highest, lower, Array.from(quality.options).find(option => option.value === '-1')]
+        .filter(Boolean);
+      result.quality = { options: quality.options.length, transitions: [] };
+      for (const target of sequence) {
+        const previous = quality.value;
+        const beforeTime = video.currentTime;
+        const wasPlaying = !video.paused;
+        quality.value = target.value;
+        quality.dispatchEvent(new Event('change', { bubbles: true }));
+        // A selected label is not proof that the rendition changed or playback survived.
+        await new Promise(resolve => setTimeout(resolve, 10000));
+        const afterTime = video.currentTime;
+        const mediaError = video.error ? { code: video.error.code, message: video.error.message } : null;
+        const transition = {
+          from: previous, to: target.value, label: target.textContent,
+          beforeTime, afterTime, wasPlaying, pausedAfter: video.paused,
+          videoWidth: video.videoWidth, videoHeight: video.videoHeight,
+          readyState: video.readyState, mediaError,
+          ok: quality.value === target.value && (!wasPlaying || (!video.paused && afterTime > beforeTime + 1))
+        };
+        result.quality.transitions.push(transition);
+        if (!transition.ok) break;
+      }
+      result.quality.ok = result.quality.transitions.length === sequence.length &&
+        result.quality.transitions.every(item => item.ok);
     } else {
       result.quality = { skipped: true, reason: 'Only one selectable quality is exposed by this stream' };
     }
