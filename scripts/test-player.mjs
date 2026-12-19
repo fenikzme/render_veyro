@@ -34,8 +34,11 @@ try {
     const item = {
       status: response.status(), url: safeUrl(url),
       contentType: headers['content-type'] || '',
+      contentLength: headers['content-length'] || null,
+      contentRange: headers['content-range'] || null,
       upstreamStatus: headers['x-veyro-upstream-status'] || null,
-      upstreamHost: headers['x-veyro-upstream-host'] || null
+      upstreamHost: headers['x-veyro-upstream-host'] || null,
+      upstreamLength: headers['x-veyro-upstream-length'] || null
     };
     report.streamResponses.push(item);
   });
