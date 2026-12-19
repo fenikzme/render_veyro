@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test:player": "node scripts/test-player.mjs"
+    "test:player": "node scripts/test-player.mjs",
+    "test:oauth-scopes": "node scripts/test-oauth-scopes.mjs"
   },
   "engines": {
     "node": ">=20"
