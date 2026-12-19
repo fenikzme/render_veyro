@@ -136,8 +136,9 @@ const server = http.createServer(async (req, res) => {
               // query parameters and fetches them through the same instance.
               // Forwarding the path unchanged (the old implementation) causes
               // the instance to reject chunk requests with HTTP 403.
-              // Invidious preserves MIME values containing a slash as one path pair.
-              // Convert mime/video/mp2t to mime/video%2Fmp2t before splitting.
+              // Mirror Invidious' own greedy /videoplayback path parser:
+              // restore MIME values, decode each path value once, and let
+              // Invidious choose the GoogleVideo host from fvip/mn.
               const rawPath = resolved.pathname
                 .replace(/^\/videoplayback\/?/i, '')
                 .replace(/\/$/, '')
@@ -146,15 +147,12 @@ const server = http.createServer(async (req, res) => {
               const params = new URLSearchParams(resolved.search);
               for (let i = 0; i + 1 < parts.length; i += 2) {
                 const key = decodeURIComponent(parts[i]);
-                // Keep the encoded slash in MIME values; URLSearchParams will
-                // encode the percent sign once for Invidious' query parser.
-                const value = parts[i + 1].replace(/%2F/ig, '%252F');
+                const value = decodeURIComponent(parts[i + 1].replace(/\+/g, '%20'));
                 if (key) params.append(key, value);
               }
               const chunkHost = params.get('hls_chunk_host') || '';
-              const fvip = chunkHost.match(/r(\d+)---/i)?.[1];
+              const fvip = chunkHost.match(/r(\\d+)---/i)?.[1];
               if (fvip && !params.has('fvip')) params.set('fvip', fvip);
-              params.set('host', resolved.hostname);
               params.set('local', 'true');
               const proxied = new URL(manifestProxyOrigin + '/videoplayback');
               proxied.search = params.toString();
