@@ -205,6 +205,10 @@ const server = http.createServer(async (req, res) => {
         } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       }
       const bases = [...new Set(instances.map(safeHttps).filter(Boolean).map(u => u.origin))].slice(0, 7);
+      // Collect streams from several healthy instances instead of trusting the
+      // first API response. Signed HLS URLs can be rejected at segment time (403),
+      // so the player needs alternative instance URLs ready for automatic fallback.
+      const collected = [];
       for (const base of bases) {
         try {
           const data = provider === 'invidious'
@@ -213,16 +217,22 @@ const server = http.createServer(async (req, res) => {
           const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
           const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
-            container: s.container || s.format || s.type || s.mimeType || 'video'
+            container: s.container || s.format || s.type || s.mimeType || 'video',
+            instance: base
           }));
-          // Current Invidious instances may expose HLS but no muxed formatStreams.
           if (provider === 'invidious' && !streams.length && safeHttps(data.hlsUrl)) {
-            streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS' });
+            streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS', instance: base });
           }
-          if (streams.length) return send(res, 200, { provider, streams });
-          lastError = base + ': API returned no supported video streams for this video ID.';
-          failures.push(lastError);
+          if (streams.length) collected.push(...streams);
+          else {
+            lastError = base + ': API returned no supported video streams for this video ID.';
+            failures.push(lastError);
+          }
         } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); failures.push(lastError); }
+      }
+      if (collected.length) {
+        const unique = [...new Map(collected.map(stream => [stream.url, stream])).values()];
+        return send(res, 200, { provider, streams: unique, instancesChecked: bases.length, instancesWithStreams: new Set(unique.map(s => s.instance)).size });
       }
       const diagnostic = { provider, candidates: bases, failures, lastError };
       if (url.searchParams.get('debug') === '1') return send(res, 200, { ok: false, ...diagnostic });
