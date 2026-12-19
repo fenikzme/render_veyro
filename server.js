@@ -167,6 +167,16 @@ const server = http.createServer(async (req, res) => {
         const relay = value => {
           try {
             let resolved = new URL(value, finalUrl);
+            // The HLS variant manifest points its media playlist at
+            // www.youtube.com. Route that playlist back through the same
+            // Invidious instance with local=true; Invidious then emits
+            // /videoplayback URLs carrying the original host parameter.
+            if (resolved.protocol === 'https:' && resolved.hostname === 'www.youtube.com' &&
+                /^\/api\/manifest\/hls_playlist\//i.test(resolved.pathname)) {
+              const localPlaylist = new URL(resolved.pathname + resolved.search, manifestProxyOrigin);
+              localPlaylist.searchParams.set('local', 'true');
+              resolved = localPlaylist;
+            }
             if (resolved.protocol === 'https:' &&
                 (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com') ||
                  resolved.hostname === 'c.youtube.com' || resolved.hostname.endsWith('.c.youtube.com')) &&
