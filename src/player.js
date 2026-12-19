@@ -14,11 +14,25 @@ async function getStreams(provider, id) {
     try {
       const u = new URL(item.url);
       const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
-        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com';
+        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com');
       const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
       return u.protocol === 'https:' && hostAllowed && !isAudio;
     } catch { return false; }
   });
+}
+
+let hlsScriptPromise = null;
+function ensureHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsScriptPromise) return hlsScriptPromise;
+  hlsScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = '/node_modules/hls.js/dist/hls.min.js';
+    script.onload = () => window.Hls ? resolve(window.Hls) : reject(new Error('HLS.js не загрузился'));
+    script.onerror = () => reject(new Error('Не удалось загрузить HLS-модуль'));
+    document.head.appendChild(script);
+  });
+  return hlsScriptPromise;
 }
 
 const fmt = seconds => {
@@ -34,7 +48,7 @@ export async function mountPlayer(root, id) {
   }
 
   let destroyed = false;
-  let activeUrls = [];
+  let activeUrls = [];\n  let hls = null;
   let hideControlsTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
@@ -136,9 +150,14 @@ export async function mountPlayer(root, id) {
     for (const provider of ['piped', 'invidious']) {
       try {
         const streams = await getStreams(provider, id);
+        const hasHls = streams.some(s => /hls|mpegurl/i.test(String(s.container || '')));
+        let HlsCtor = null;
+        if (hasHls) {
+          try { HlsCtor = await ensureHls(); } catch {}
+        }
         const supported = streams.filter(s => {
           const type = String(s.container || '').toLowerCase();
-          if (/hls|mpegurl/.test(type)) return Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
+          if (/hls|mpegurl/.test(type)) return Boolean(HlsCtor?.isSupported() || video.canPlayType('application/vnd.apple.mpegurl'));
           return true;
         });
         if (!supported.length) throw new Error('Источник не предоставил совместимый видеопоток');
@@ -151,13 +170,28 @@ export async function mountPlayer(root, id) {
         activeUrls = supported.map(s => ({
           label: s.quality || 'Авто',
           url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam,
-          provider
+          provider,
+          isHls: /hls|mpegurl/i.test(String(s.container || ''))
         }));
         quality.innerHTML = activeUrls.map((s, i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
         quality.disabled = activeUrls.length < 2;
         source.textContent = 'Veyro Gateway · ' + provider;
-        video.src = activeUrls[0].url;
-        video.load();
+        const selected = activeUrls[0];
+        if (selected.isHls && HlsCtor?.isSupported()) {
+          hls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+          hls.on(HlsCtor.Events.ERROR, (_event, data) => {
+            if (data?.fatal && !destroyed) {
+              source.textContent = 'Ошибка HLS-потока';
+              setOverlay('Не удалось воспроизвести HLS-поток',
+                'Источник найден, но передача сегментов завершилась ошибкой. Попробуйте повторить подключение.', true);
+            }
+          });
+          hls.loadSource(selected.url);
+          hls.attachMedia(video);
+        } else {
+          video.src = selected.url;
+          video.load();
+        }
         overlay.hidden = true;
         shell.classList.add('controls-visible');
         updatePlayState();
@@ -201,13 +235,24 @@ export async function mountPlayer(root, id) {
     if (!selected) return;
     const position = video.currentTime || 0;
     const wasPlaying = !video.paused;
-    video.src = selected.url;
-    video.load();
-    video.addEventListener('loadedmetadata', function restore() {
-      video.removeEventListener('loadedmetadata', restore);
-      if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
-      if (wasPlaying) video.play().catch(() => {});
-    });
+    clearHls();
+    if (selected.isHls && window.Hls?.isSupported()) {
+      hls = new window.Hls({ enableWorker: true, backBufferLength: 30 });
+      hls.loadSource(selected.url);
+      hls.attachMedia(video);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
+        if (wasPlaying) video.play().catch(() => {});
+      });
+    } else {
+      video.src = selected.url;
+      video.load();
+      video.addEventListener('loadedmetadata', function restore() {
+        video.removeEventListener('loadedmetadata', restore);
+        if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
+        if (wasPlaying) video.play().catch(() => {});
+      });
+    }
   });
   volume.addEventListener('input', () => setVolume(volume.value));
   volumeButton.addEventListener('click', () => {
