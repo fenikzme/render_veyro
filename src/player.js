@@ -65,7 +65,15 @@ export async function mountPlayer(root, id) {
         return;
       } catch (e) { failures.push(provider + ': ' + (e.message || 'ошибка')); }
     }
-    showError(failures.join(' · ') || 'Нет доступных источников.');
+    // If server-side extractors are blocked by YouTube bot checks, fall back
+    // to the official embedded player in the visitor's own browser session.
+    if (!destroyed) {
+      video.hidden = true;
+      quality.hidden = true;
+      sourceLabel.textContent = 'Официальный YouTube-плеер';
+      overlay.hidden = false;
+      overlay.innerHTML = '<div style="width:100%;aspect-ratio:16/9;position:relative;background:#000"><iframe title="YouTube video player" src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?playsinline=1&rel=0" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div><small>Серверные источники недоступны. Пробуем официальный плеер YouTube в твоём браузере.</small><small>Если YouTube попросит подтвердить вход, это ограничение самого YouTube.</small><a href="https://www.youtube.com/watch?v=' + encodeURIComponent(id) + '" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">Открыть видео на YouTube</a>';
+    }
   }
 
   quality.addEventListener('change', () => {
