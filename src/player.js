@@ -2,16 +2,30 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 
 async function getStreams(provider, id) {
   const vpn = localStorage.getItem('veyro:vpn') === 'on';
-  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), { cache: 'no-store', headers: { 'X-Veyro-Route': vpn ? 'proxy' : 'direct' } });
+  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
+    cache: 'no-store',
+    headers: { 'X-Veyro-Route': vpn ? 'proxy' : 'direct' }
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !Array.isArray(data.streams)) throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
+  if (!response.ok || !Array.isArray(data.streams)) {
+    throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
+  }
   return data.streams.filter(item => {
     try {
       const u = new URL(item.url);
-      return u.protocol === 'https:' && (u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') || u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com') && !/audio/i.test(item.container || '');
+      const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
+        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com';
+      const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
+      return u.protocol === 'https:' && hostAllowed && !isAudio;
     } catch { return false; }
   });
 }
+
+const fmt = seconds => {
+  if (!Number.isFinite(seconds)) return '0:00';
+  const s = Math.max(0, Math.floor(seconds));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+};
 
 export async function mountPlayer(root, id) {
   if (!root || !/^[a-zA-Z0-9_-]{11}$/.test(String(id || ''))) {
@@ -20,80 +34,223 @@ export async function mountPlayer(root, id) {
   }
 
   let destroyed = false;
-  root.innerHTML = '<div class="veyro-player"><div class="player-overlay"><span class="player-spinner"></span><b>Ищем видеопоток через Piped…</b><small>Запросы выполняются через сервер Veyro</small></div><video controls playsinline preload="metadata"></video><div class="player-toolbar"><span id="veyroSource">Veyro Gateway</span><select id="veyroQuality" aria-label="Качество" disabled><option>Авто</option></select><button id="veyroRetry" type="button">Повторить</button></div></div>';
-  const video = root.querySelector('video');
-  const overlay = root.querySelector('.player-overlay');
-  const sourceLabel = root.querySelector('#veyroSource');
-  const quality = root.querySelector('#veyroQuality');
-  const retry = root.querySelector('#veyroRetry');
   let activeUrls = [];
+  let hideControlsTimer = null;
+  root.innerHTML = `
+    <div class="veyro-player">
+      <video playsinline preload="metadata" disablepictureinpicture="false"></video>
+      <a class="veyro-player-brand" href="/?v=${encodeURIComponent(id)}" aria-label="Открыть это видео в Veyro">
+        <img src="/assets/veyro-mark.svg" alt=""><span>veyro</span>
+      </a>
+      <div class="veyro-player-overlay">
+        <span class="player-spinner"></span><b>Подключаем видеопоток…</b>
+        <small>Ищем доступный источник для собственного плеера Veyro</small>
+      </div>
+      <div class="veyro-center-play"><button type="button" aria-label="Воспроизвести">▶</button></div>
+      <div class="veyro-controls">
+        <input class="veyro-progress" type="range" min="0" max="1000" value="0" step="1" aria-label="Позиция видео">
+        <div class="veyro-control-row">
+          <button class="vp-play" type="button" aria-label="Воспроизвести">▶</button>
+          <span class="vp-time">0:00 / 0:00</span>
+          <span class="vp-spacer"></span>
+          <button class="vp-speed" type="button" title="Скорость">1×</button>
+          <select class="vp-quality" aria-label="Качество" disabled><option>Авто</option></select>
+          <button class="vp-volume" type="button" aria-label="Звук">🔊</button>
+          <input class="vp-volume-range" type="range" min="0" max="1" value="1" step="0.05" aria-label="Громкость">
+          <button class="vp-pip" type="button" title="Картинка в картинке">▣</button>
+          <button class="vp-fullscreen" type="button" aria-label="На весь экран">⛶</button>
+        </div>
+      </div>
+      <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span></div>
+      <button class="vp-retry" type="button" hidden>Повторить подключение</button>
+    </div>`;
 
-  const showError = message => {
-    if (destroyed) return;
-    overlay.innerHTML = '<b>Не удалось получить видеопоток</b><small>' + esc(message) + '</small><small>Серверный шлюз работает, но источник не отдал совместимый поток.</small>';
+  const shell = root.querySelector('.veyro-player');
+  const video = root.querySelector('video');
+  const overlay = root.querySelector('.veyro-player-overlay');
+  const progress = root.querySelector('.veyro-progress');
+  const time = root.querySelector('.vp-time');
+  const play = root.querySelector('.vp-play');
+  const centerPlay = root.querySelector('.veyro-center-play button');
+  const quality = root.querySelector('.vp-quality');
+  const volume = root.querySelector('.vp-volume-range');
+  const volumeButton = root.querySelector('.vp-volume');
+  const speed = root.querySelector('.vp-speed');
+  const fullscreen = root.querySelector('.vp-fullscreen');
+  const pip = root.querySelector('.vp-pip');
+  const source = root.querySelector('.vp-source');
+  const retry = root.querySelector('.vp-retry');
+  const controls = root.querySelector('.veyro-controls');
+
+  const setOverlay = (heading, detail, isError = false) => {
+    overlay.innerHTML = (isError ? '<b>Не удалось подключить видеопоток</b>' : '<span class="player-spinner"></span><b>' + esc(heading) + '</b>') +
+      '<small>' + esc(detail) + '</small>';
     overlay.hidden = false;
+    retry.hidden = !isError;
   };
+
+  function updatePlayState() {
+    const playing = !video.paused && !video.ended;
+    play.textContent = playing ? 'Ⅱ' : '▶';
+    play.setAttribute('aria-label', playing ? 'Пауза' : 'Воспроизвести');
+    centerPlay.parentElement.classList.toggle('visible', !playing);
+  }
+  function updateTime() {
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    time.textContent = fmt(video.currentTime) + ' / ' + fmt(duration);
+    progress.value = duration ? String(Math.round(video.currentTime / duration * 1000)) : '0';
+    progress.style.setProperty('--played', (duration ? video.currentTime / duration * 100 : 0) + '%');
+  }
+  function togglePlay() {
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+  function showControls() {
+    shell.classList.add('controls-visible');
+    clearTimeout(hideControlsTimer);
+    if (!video.paused) hideControlsTimer = setTimeout(() => shell.classList.remove('controls-visible'), 2600);
+  }
+  function setVolume(value) {
+    video.volume = Math.max(0, Math.min(1, Number(value)));
+    video.muted = video.volume === 0;
+    volume.value = String(video.muted ? 0 : video.volume);
+    volumeButton.textContent = video.muted ? '🔇' : video.volume < .5 ? '🔉' : '🔊';
+  }
 
   async function load() {
     if (destroyed) return;
+    video.hidden = false;
+    quality.hidden = false;
+    retry.hidden = true;
+    activeUrls = [];
     overlay.hidden = false;
-    overlay.innerHTML = '<span class="player-spinner"></span><b>Подключаемся к найденному потоку…</b><small>Маршрут: браузер → Render → внешний источник</small>';
+    setOverlay('Подключаем видеопоток…', 'Проверяем доступные серверные источники');
     video.pause();
     video.removeAttribute('src');
     video.load();
     quality.disabled = true;
     quality.innerHTML = '<option>Авто</option>';
-    let failures = [];
+    source.textContent = 'Поиск источника';
+    const failures = [];
+
     for (const provider of ['piped', 'invidious']) {
       try {
         const streams = await getStreams(provider, id);
-        if (!streams.length) throw new Error('Нет совместимых MP4-потоков Google Video');
-        streams.sort((a,b) => {
+        const supported = streams.filter(s => {
+          const type = String(s.container || '').toLowerCase();
+          if (/hls|mpegurl/.test(type)) return Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
+          return true;
+        });
+        if (!supported.length) throw new Error('Источник не предоставил совместимый видеопоток');
+        supported.sort((a, b) => {
           const qa = Number(String(a.quality).match(/\d+/)?.[0] || 0);
           const qb = Number(String(b.quality).match(/\d+/)?.[0] || 0);
           return qb - qa;
         });
         const routeParam = localStorage.getItem('veyro:vpn') === 'on' ? '&route=proxy' : '';
-        activeUrls = streams.map(s => ({ label: s.quality || 'Авто', url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam, provider }));
-        quality.innerHTML = activeUrls.map((s,i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
+        activeUrls = supported.map(s => ({
+          label: s.quality || 'Авто',
+          url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam,
+          provider
+        }));
+        quality.innerHTML = activeUrls.map((s, i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
         quality.disabled = activeUrls.length < 2;
-        sourceLabel.textContent = 'Через Render · ' + provider;
+        source.textContent = 'Veyro Gateway · ' + provider;
         video.src = activeUrls[0].url;
         video.load();
         overlay.hidden = true;
-        video.play().catch(() => {});
+        shell.classList.add('controls-visible');
+        updatePlayState();
         return;
-      } catch (e) { failures.push(provider + ': ' + (e.message || 'ошибка')); }
+      } catch (e) {
+        failures.push(provider + ': ' + (e.message || 'ошибка'));
+      }
     }
-    // If server-side extractors are blocked by YouTube bot checks, fall back
-    // to the official embedded player in the visitor's own browser session.
-    if (!destroyed) {
-      video.hidden = true;
-      quality.hidden = true;
-      sourceLabel.textContent = 'Официальный YouTube-плеер';
-      overlay.hidden = false;
-      overlay.innerHTML = '<div style="width:100%;aspect-ratio:16/9;position:relative;background:#000"><iframe title="YouTube video player" src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?playsinline=1&rel=0" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div><small>Серверные источники недоступны. Пробуем официальный плеер YouTube в твоём браузере.</small><small>Если YouTube попросит подтвердить вход, это ограничение самого YouTube.</small><a href="https://www.youtube.com/watch?v=' + encodeURIComponent(id) + '" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">Открыть видео на YouTube</a>';
-    }
+    source.textContent = 'Нет доступного источника';
+    setOverlay('Серверные источники не отдали поток',
+      failures.join(' · ') || 'Попробуйте повторить подключение позже.', true);
   }
 
+  play.addEventListener('click', togglePlay);
+  centerPlay.addEventListener('click', togglePlay);
+  video.addEventListener('click', togglePlay);
+  video.addEventListener('play', updatePlayState);
+  video.addEventListener('pause', updatePlayState);
+  video.addEventListener('timeupdate', updateTime);
+  video.addEventListener('durationchange', updateTime);
+  video.addEventListener('loadedmetadata', updateTime);
+  video.addEventListener('ended', () => { updatePlayState(); shell.classList.add('controls-visible'); });
+  video.addEventListener('waiting', () => { if (!destroyed) source.textContent = 'Буферизация…'; });
+  video.addEventListener('playing', () => { source.textContent = 'Воспроизводится через Veyro'; });
+  video.addEventListener('error', () => {
+    if (!destroyed && video.currentSrc) {
+      source.textContent = 'Ошибка потока';
+      setOverlay('Поток оборвался или не поддерживается браузером',
+        'Попробуйте другое качество или повторите подключение.', true);
+    }
+  });
+
+  progress.addEventListener('input', () => {
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      video.currentTime = Number(progress.value) / 1000 * video.duration;
+      updateTime();
+    }
+  });
   quality.addEventListener('change', () => {
     const selected = activeUrls[Number(quality.value)];
     if (!selected) return;
-    const time = video.currentTime || 0;
+    const position = video.currentTime || 0;
     const wasPlaying = !video.paused;
     video.src = selected.url;
     video.load();
-    video.currentTime = time;
-    if (wasPlaying) video.play().catch(() => {});
+    video.addEventListener('loadedmetadata', function restore() {
+      video.removeEventListener('loadedmetadata', restore);
+      if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
+      if (wasPlaying) video.play().catch(() => {});
+    });
+  });
+  volume.addEventListener('input', () => setVolume(volume.value));
+  volumeButton.addEventListener('click', () => {
+    video.muted = !video.muted;
+    setVolume(video.muted ? 0 : (video.volume || 1));
+  });
+  speed.addEventListener('click', () => {
+    const rates = [1, 1.25, 1.5, 1.75, 2, .5, .75];
+    const next = rates[(rates.indexOf(video.playbackRate) + 1) % rates.length];
+    video.playbackRate = next;
+    speed.textContent = next + '×';
+  });
+  fullscreen.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else shell.requestFullscreen?.();
+  });
+  pip.addEventListener('click', async () => {
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else if (document.pictureInPictureEnabled && video.requestPictureInPicture) await video.requestPictureInPicture();
+    } catch {}
   });
   retry.addEventListener('click', load);
-  video.addEventListener('error', () => {
-    if (!destroyed && video.currentSrc) showError('Ошибка передачи данных через Render. Попробуйте другой источник или повторите попытку.');
+  shell.addEventListener('mousemove', showControls);
+  shell.addEventListener('touchstart', showControls, { passive: true });
+  shell.addEventListener('mouseleave', () => {
+    clearTimeout(hideControlsTimer);
+    if (!video.paused) shell.classList.remove('controls-visible');
   });
+  shell.addEventListener('keydown', e => {
+    if (e.target.matches('input,select,button,a')) return;
+    if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    else if (e.code === 'ArrowRight') video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+    else if (e.code === 'ArrowLeft') video.currentTime = Math.max(0, video.currentTime - 10);
+    else if (e.code === 'ArrowUp') setVolume(Math.min(1, video.volume + .05));
+    else if (e.code === 'ArrowDown') setVolume(Math.max(0, video.volume - .05));
+  });
+  shell.tabIndex = 0;
   load();
 
   return () => {
     destroyed = true;
+    clearTimeout(hideControlsTimer);
     video.pause();
     video.removeAttribute('src');
     video.load();
