@@ -143,7 +143,8 @@ const server = http.createServer(async (req, res) => {
           try {
             let resolved = new URL(value, finalUrl);
             if (resolved.protocol === 'https:' &&
-                (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com')) &&
+                (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com') ||
+                 resolved.hostname === 'c.youtube.com' || resolved.hostname.endsWith('.c.youtube.com')) &&
                 /^\/videoplayback(?:\/|$)/i.test(resolved.pathname)) {
               // Invidious HLS chunks use YouTube's path-style /videoplayback
               // URL. Its local=true handler converts those path pairs into
@@ -165,7 +166,7 @@ const server = http.createServer(async (req, res) => {
                 if (key) params.append(key, value);
               }
               const chunkHost = params.get('hls_chunk_host') || '';
-              const fvip = chunkHost.match(/r(\\d+)---/i)?.[1];
+              const fvip = chunkHost.match(/r(\d+)---/i)?.[1];
               if (fvip && !params.has('fvip')) params.set('fvip', fvip);
               params.set('local', 'true');
               const proxied = new URL(manifestProxyOrigin + '/videoplayback');
