@@ -39,6 +39,40 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
+    if (url.pathname === '/api/stream') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { message: 'Method not allowed.' } });
+      const raw = url.searchParams.get('url');
+      if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
+      let target;
+      try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+      if (target.protocol !== 'https:' || !allowedHost(target.hostname)) return send(res, 403, { error: { message: 'Stream host is not allowed.' } });
+      const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
+      if (req.headers.range) headers.Range = req.headers.range;
+      if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
+      const upstream = await fetch(target, { method: req.method, headers, signal: AbortSignal.timeout(60000), redirect: 'follow' });
+      let finalUrl;
+      try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
+      if (!allowedHost(finalUrl.hostname) || finalUrl.protocol !== 'https:') {
+        await upstream.body?.cancel();
+        return send(res, 502, { error: { message: 'Stream redirected to an untrusted host.' } });
+      }
+      const responseHeaders = {
+        'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes'
+      };
+      for (const name of ['content-length','content-range']) {
+        const value = upstream.headers.get(name);
+        if (value) responseHeaders[name] = value;
+      }
+      res.writeHead(upstream.status, responseHeaders);
+      if (req.method === 'HEAD' || !upstream.body) return res.end();
+      const { Readable } = await import('node:stream');
+      Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
+      return;
+    }
     if (url.pathname.startsWith('/api/player/')) {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
       const parts = url.pathname.split('/').filter(Boolean);
