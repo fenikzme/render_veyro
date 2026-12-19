@@ -120,7 +120,7 @@ const server = http.createServer(async (req, res) => {
       for (const base of bases) {
         try {
           const data = provider === 'invidious'
-            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
+            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=false', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
           const raw = provider === 'invidious' ? [...(data.formatStreams || []), ...(data.adaptiveFormats || [])] : (data.videoStreams || []).filter(s => !s.videoOnly);
           const streams = raw.filter(s => { const u = safeHttps(s.url); return u && (provider !== 'piped' || !/(^|\.)googlevideo\.com$/i.test(u.hostname)); }).map(s => ({
