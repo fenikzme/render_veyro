@@ -233,6 +233,50 @@ try {
   check('stream-failures-recovered', failedStreams.length === 0 || playback,
     failedStreams.length ? failedStreams.map(x => x.status + ' ' + x.url).join('; ') + (playback ? ' (playback recovered)' : '') : 'No HTTP errors from stream relay');
 
+  // Independently verify the recovery path with all custom stream APIs unavailable.
+  const fallbackPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await fallbackPage.route('**/api/player/**', route => route.fulfill({
+    status: 502,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { message: 'Automated fallback test: source unavailable' } })
+  }));
+  await fallbackPage.goto(baseUrl + '/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await fallbackPage.evaluate(async id => {
+    const root = document.createElement('div');
+    root.id = 'veyro-fallback-smoke-player';
+    root.style.cssText = 'position:fixed;inset:0;z-index:999999;background:#000';
+    document.body.appendChild(root);
+    await (await import('/src/player.js')).mountPlayer(root, id);
+  }, videoId);
+  let fallback = { available: false, iframeVisible: false, originMatches: false, frameLoaded: false };
+  try {
+    await fallbackPage.waitForSelector('.vp-native-fallback-button:not([hidden])', { timeout: 20000 });
+    fallback.available = true;
+    await fallbackPage.locator('.vp-native-fallback-button').click();
+    await fallbackPage.waitForSelector('iframe.vp-native-frame:not([hidden])', { timeout: 5000 });
+    await fallbackPage.waitForTimeout(5000);
+    const frame = fallbackPage.frames().find(item => item.url().includes('youtube-nocookie.com/embed/'));
+    fallback = await fallbackPage.evaluate(id => {
+      const iframe = document.querySelector('.vp-native-frame');
+      const src = iframe?.src || '';
+      return {
+        available: true,
+        iframeVisible: Boolean(iframe && !iframe.hidden),
+        originMatches: new URL(src).searchParams.get('origin') === location.origin,
+        expectedVideo: src.includes('/embed/' + id)
+      };
+    }, videoId);
+    fallback.frameLoaded = Boolean(frame && frame.url().includes('/embed/' + videoId));
+    fallback.frameText = (await frame?.locator('body').innerText().catch(() => '') || '').slice(0, 180);
+  } catch (error) {
+    fallback.error = String(error.message || error).slice(0, 240);
+  }
+  report.fallback = fallback;
+  check('native-youtube-fallback',
+    Boolean(fallback.available && fallback.iframeVisible && fallback.originMatches && fallback.expectedVideo && fallback.frameLoaded && !String(fallback.frameText || '').includes('Error 153')),
+    JSON.stringify(fallback));
+  await fallbackPage.close();
+
   report.mediaEvents = await page.evaluate(() => window.__veyroMediaEvents || []).catch(() => []);
   report.playerState = state;
   report.passed = report.checks.every(item => item.ok);
