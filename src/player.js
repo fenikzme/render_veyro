@@ -165,8 +165,18 @@ export async function mountPlayer(root, id) {
     progress.style.setProperty('--played', (duration ? video.currentTime / duration * 100 : 0) + '%');
   }
   function togglePlay() {
-    if (video.paused) video.play().catch(() => {});
-    else video.pause();
+    if (video.paused) {
+      video.play().catch(error => {
+        diag('Браузер пока не смог начать воспроизведение', {
+          detail: error?.name + ': ' + (error?.message || 'play() rejected') +
+            ' · readyState=' + video.readyState
+        });
+        source.textContent = video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
+          ? 'Поток ещё загружается — попробуйте ▶ через несколько секунд'
+          : 'Браузер отклонил запуск — попробуйте ещё раз';
+        shell.classList.add('controls-visible');
+      });
+    } else video.pause();
   }
   function showControls() {
     shell.classList.add('controls-visible');
@@ -434,14 +444,20 @@ export async function mountPlayer(root, id) {
         clearTimeout(startupTimer);
         startupTimer = setTimeout(() => {
           if (destroyed || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
-          diag('Тайм-аут запуска видео', {
+          diag('Долгое ожидание первого кадра', {
             provider,
             instance: selected.instance,
             detail: 'readyState=' + video.readyState + ' · networkState=' + video.networkState
           });
-          source.textContent = 'Источник не начал отдавать кадры';
-          setOverlay('Видео не запустилось',
-            'Источник завис до первого кадра. Повторите подключение — Veyro заново запросит поток.', true);
+          // A slow HLS source can deliver its first frame after 22 seconds.
+          // Do not turn a slow start into a fatal overlay that blocks the player.
+          // Reveal the normal play control and let the user start as soon as data arrives.
+          overlay.hidden = true;
+          retry.hidden = true;
+          source.textContent = 'Ожидаем первый кадр… нажмите ▶, когда видео будет готово';
+          shell.classList.add('controls-visible');
+          updatePlayState();
+          startupTimer = null;
         }, 22000);
         shell.classList.add('controls-visible');
         updatePlayState();
