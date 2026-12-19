@@ -100,7 +100,7 @@ document.addEventListener('click', async e => {
     try {
       const response = await fetch('/api/route-check?route=proxy', { cache: 'no-store' });
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Проверка не пройдена');
+      if (!response.ok || !result.ok) throw new Error(typeof result.error === 'string' ? result.error : (result.error?.message || result.error?.code || 'Проверка не пройдена') + (result.code ? ' · ' + result.code : ''));
       if (status) { status.textContent = 'Узел работает · ' + result.ip; status.classList.add('ok'); }
       toast('Прокси-маршрут отвечает. Внешний IP: ' + result.ip);
     } catch (error) {
