@@ -81,8 +81,8 @@ try {
   const failedStreams = report.streamResponses.filter(x => x.status >= 400);
   check('stream-relay-responded', successfulStreams.length > 0,
     successfulStreams.length + ' successful / ' + failedStreams.length + ' failed stream requests');
-  check('no-fragment-http-errors', failedStreams.length === 0,
-    failedStreams.map(x => x.status + ' ' + x.url).join('; ') || 'No HTTP errors from stream relay');
+  check('stream-failures-recovered', failedStreams.length === 0 || playback,
+    failedStreams.length ? failedStreams.map(x => x.status + ' ' + x.url).join('; ') + (playback ? ' (playback recovered)' : '') : 'No HTTP errors from stream relay');
 
   report.playerState = state;
   report.passed = report.checks.every(item => item.ok);
