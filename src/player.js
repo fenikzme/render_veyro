@@ -48,7 +48,8 @@ export async function mountPlayer(root, id) {
   }
 
   let destroyed = false;
-  let activeUrls = [];\n  let hls = null;
+  let activeUrls = [];
+  let hls = null;
   let hideControlsTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
