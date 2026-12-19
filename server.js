@@ -46,6 +46,12 @@ async function readBody(req) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (url.pathname === '/api/auth/google/config') {
+      if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
+      // OAuth client IDs are public identifiers, not secrets. Keep the canonical
+      // value in Render so users do not have to paste it into browser settings.
+      return send(res, 200, { clientId: process.env.GOOGLE_CLIENT_ID || '' });
+    }
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), vpnAvailable: Boolean(proxyDispatcher), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
