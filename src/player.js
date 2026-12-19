@@ -8,7 +8,7 @@ async function getStreams(provider, id) {
   return data.streams.filter(item => {
     try {
       const u = new URL(item.url);
-      return u.protocol === 'https:' && (u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com')) && !/audio/i.test(item.container || '');
+      return u.protocol === 'https:' && (u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') || u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com') && !/audio/i.test(item.container || '');
     } catch { return false; }
   });
 }
