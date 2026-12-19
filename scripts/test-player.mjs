@@ -103,12 +103,14 @@ try {
     const root = document.querySelector('#veyro-automated-smoke-player');
     return {
       readyState: window.__veyroSmokeVideo?.readyState ?? 0,
+      currentTime: window.__veyroSmokeVideo?.currentTime ?? 0,
+      videoWidth: window.__veyroSmokeVideo?.videoWidth ?? 0,
       overlayHidden: root?.querySelector('.veyro-player-overlay')?.hidden ?? false,
       retryHidden: root?.querySelector('.vp-retry')?.hidden ?? false
     };
   }) : null;
   check('first-frame-overlay-cleared',
-    Boolean(playback && startupUi?.readyState >= 2 && startupUi.overlayHidden && startupUi.retryHidden),
+    Boolean(playback && startupUi?.currentTime > 0 && startupUi.videoWidth > 0 && startupUi.overlayHidden && startupUi.retryHidden),
     JSON.stringify(startupUi));
 
   const interactions = playback ? await page.evaluate(async () => {
