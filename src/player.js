@@ -66,6 +66,7 @@ export async function mountPlayer(root, id) {
   let hlsQualityMode = false;
   let selectedHlsQuality = -1;
   let hideControlsTimer = null;
+  let startupTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
       <video playsinline preload="metadata" disablepictureinpicture="false"></video>
@@ -185,6 +186,8 @@ export async function mountPlayer(root, id) {
 
   async function load() {
     if (destroyed) return;
+    clearTimeout(startupTimer);
+    startupTimer = null;
     clearHls();
     video.hidden = false;
     quality.hidden = false;
@@ -426,7 +429,20 @@ export async function mountPlayer(root, id) {
           video.src = selected.url;
           video.load();
         }
-        overlay.hidden = true;
+        // Keep the loading layer until the browser has decoded the first frame.
+        // Attaching HLS or assigning video.src does not mean playback is ready.
+        clearTimeout(startupTimer);
+        startupTimer = setTimeout(() => {
+          if (destroyed || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
+          diag('Тайм-аут запуска видео', {
+            provider,
+            instance: selected.instance,
+            detail: 'readyState=' + video.readyState + ' · networkState=' + video.networkState
+          });
+          source.textContent = 'Источник не начал отдавать кадры';
+          setOverlay('Видео не запустилось',
+            'Источник завис до первого кадра. Повторите подключение — Veyro заново запросит поток.', true);
+        }, 22000);
         shell.classList.add('controls-visible');
         updatePlayState();
         return;
@@ -449,9 +465,21 @@ export async function mountPlayer(root, id) {
   video.addEventListener('timeupdate', updateTime);
   video.addEventListener('durationchange', updateTime);
   video.addEventListener('loadedmetadata', updateTime);
+  video.addEventListener('loadeddata', () => {
+    clearTimeout(startupTimer);
+    startupTimer = null;
+    overlay.hidden = true;
+    retry.hidden = true;
+  });
   video.addEventListener('ended', () => { updatePlayState(); shell.classList.add('controls-visible'); });
   video.addEventListener('waiting', () => { if (!destroyed) source.textContent = 'Буферизация…'; });
-  video.addEventListener('playing', () => { source.textContent = 'Воспроизводится через Veyro'; });
+  video.addEventListener('playing', () => {
+    clearTimeout(startupTimer);
+    startupTimer = null;
+    overlay.hidden = true;
+    retry.hidden = true;
+    source.textContent = 'Воспроизводится через Veyro';
+  });
   video.addEventListener('error', () => {
     diag('HTMLVideoElement error', { detail: 'code=' + (video.error?.code ?? '?') + ' · message=' + (video.error?.message || '') });
     if (!destroyed && video.currentSrc) {
@@ -598,6 +626,7 @@ export async function mountPlayer(root, id) {
   return () => {
     destroyed = true;
     clearTimeout(hideControlsTimer);
+    clearTimeout(startupTimer);
     clearHls();
     video.pause();
     video.removeAttribute('src');
