@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Agent, ProxyAgent } from 'undici';
+import { Agent, ProxyAgent, fetch as undiciFetch } from 'undici';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 10000);
@@ -27,7 +27,7 @@ function wantsProxy(req, url) {
 async function routedFetch(target, init, req, url) {
   const useProxy = wantsProxy(req, url);
   if (useProxy && !proxyDispatcher) throw new Error('Встроенный VPN недоступен: серверный узел не настроен.');
-  return fetch(target, { ...init, dispatcher: useProxy ? proxyDispatcher : directDispatcher });
+  return undiciFetch(target, { ...init, dispatcher: useProxy ? proxyDispatcher : directDispatcher });
 }
 const ALLOWED = new Set(['search', 'videos', 'videos/rate', 'channels', 'playlistItems', 'playlists', 'subscriptions']);
 const TYPES = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp', '.json':'application/json; charset=utf-8' };
