@@ -79,7 +79,7 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
-      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'c.youtube.com' || host.endsWith('.c.youtube.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'www.youtube.com';
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'c.youtube.com' || host.endsWith('.c.youtube.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'inv.nadeko.net' || host === 'invidious.nerdvpn.de' || host === 'invidious.privacyredirect.com' || host === 'www.youtube.com';
       const allowedStreamUrl = value => {
         if (value.protocol !== 'https:' || !allowedHost(value.hostname)) return false;
         if (value.hostname === 'www.youtube.com') return value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback');
