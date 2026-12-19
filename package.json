@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "test:player": "node scripts/test-player.mjs",
-    "test:oauth-scopes": "node scripts/test-oauth-scopes.mjs"
+    "test:oauth-scopes": "node scripts/test-oauth-scopes.mjs",
+    "test:navigation": "node scripts/test-navigation-race.mjs"
   },
   "engines": {
     "node": ">=20"
