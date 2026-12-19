@@ -70,7 +70,7 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
-      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com';
       if (target.protocol !== 'https:' || !allowedHost(target.hostname)) return send(res, 403, { error: { message: 'Stream host is not allowed.' } });
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
