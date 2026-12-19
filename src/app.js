@@ -171,6 +171,53 @@ async function authorizeYouTube() {
     client.requestAccessToken({prompt: 'consent'});
   });
 }
+async function restoreGoogleSession() {
+  // Google GIS access tokens are intentionally kept in memory only. After a
+  // reload, ask GIS for a token silently (no account chooser / consent prompt)
+  // so the connected profile can be restored without persisting credentials.
+  try {
+    let {clientId} = yt.config();
+    const configResponse = await fetch('/api/auth/google/config', {cache: 'no-store'});
+    if (configResponse.ok) {
+      const config = await configResponse.json().catch(() => ({}));
+      if (config.clientId) clientId = config.clientId;
+    }
+    if (!clientId) return;
+    await loadGoogle();
+    await new Promise(resolve => {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: 'openid email profile',
+        callback: async response => {
+          if (!response.access_token) return resolve();
+          yt.setIdentityToken(response.access_token);
+          try {
+            const profileResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: {Authorization: 'Bearer ' + response.access_token},
+              cache: 'no-store'
+            });
+            if (!profileResponse.ok) throw new Error('Google profile unavailable');
+            signedInUser = await profileResponse.json();
+            updateGoogleAccountUI();
+            if (page === 'subscriptions') loadSubscriptions();
+            if (page === 'playlists') loadPlaylists();
+          } catch {
+            yt.setIdentityToken(null);
+            signedInUser = null;
+            updateGoogleAccountUI();
+          }
+          resolve();
+        },
+        error_callback: () => resolve()
+      });
+      // Empty prompt allows GIS to reuse an existing Google authorization;
+      // if it cannot, the user remains signed out and can choose Sign in.
+      client.requestAccessToken({prompt: ''});
+    });
+  } catch {
+    // Network restrictions or a revoked Google session must not block Veyro.
+  }
+}
 function logoutGoogle() {
   const youtubeToken = yt.getYouTubeAccessToken?.();
   const identityToken = yt.getIdentityAccessToken?.();
@@ -236,6 +283,7 @@ $('#searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch(
 $('#region').addEventListener('change', loadHome);
 $('#loginBtn').onclick = () => signedInUser ? settings() : login();
 updateGoogleAccountUI();
+restoreGoogleSession();
 checkVpnAvailability();
 const initialVideo = new URLSearchParams(location.search).get('v');
 if (initialVideo && /^[a-zA-Z0-9_-]{11}$/.test(initialVideo)) openVideo(initialVideo);
