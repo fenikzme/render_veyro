@@ -144,9 +144,13 @@ const server = http.createServer(async (req, res) => {
         // The HLS manifest may itself be hosted on a GoogleVideo edge.
         // The API response's instance is the only correct proxy origin for
         // signed chunks; using target.origin sends them straight back to YouTube.
-        let manifestProxyOrigin = target.origin;
+        // Prefer the host that actually served the manifest. Invidious may
+        // redirect HLS variant/playlist requests to its Companion; the signed
+        // segments are bound to that egress, so proxying them through the API
+        // instance instead can still produce HTTP 403.
+        let manifestProxyOrigin = isInvidiousHost(finalUrl.hostname) ? finalUrl.origin : target.origin;
         const instanceParam = url.searchParams.get('instance');
-        if (instanceParam) {
+        if (instanceParam && !isInvidiousHost(finalUrl.hostname)) {
           try {
             const instanceUrl = new URL(instanceParam);
             if (instanceUrl.protocol === 'https:' && isInvidiousHost(instanceUrl.hostname) &&
@@ -155,6 +159,11 @@ const server = http.createServer(async (req, res) => {
             }
           } catch {}
         }
+        console.info('[stream-relay] HLS manifest route ' + JSON.stringify({
+          requestedHost: target.hostname,
+          finalHost: finalUrl.hostname,
+          proxyHost: new URL(manifestProxyOrigin).hostname
+        }));
         const relay = value => {
           try {
             let resolved = new URL(value, finalUrl);
