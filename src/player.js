@@ -177,7 +177,11 @@ export async function mountPlayer(root, id) {
     audioSelect.hidden = true;
     centerPlay.parentElement.hidden = true;
     nativeFallbackButton.hidden = true;
-    nativeFrame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?playsinline=1&rel=0';
+    const embedUrl = new URL('https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id));
+    embedUrl.searchParams.set('playsinline', '1');
+    embedUrl.searchParams.set('rel', '0');
+    embedUrl.searchParams.set('origin', location.origin);
+    nativeFrame.src = embedUrl.href;
     nativeFrame.hidden = false;
     overlay.hidden = true;
     retry.hidden = false;
