@@ -1,5 +1,17 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
+async function getStreams(provider, id) {
+  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), { cache: 'no-store' });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.streams)) throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
+  return data.streams.filter(item => {
+    try {
+      const u = new URL(item.url);
+      return u.protocol === 'https:' && (u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com')) && !/audio/i.test(item.container || '');
+    } catch { return false; }
+  });
+}
+
 export async function mountPlayer(root, id) {
   if (!root || !/^[a-zA-Z0-9_-]{11}$/.test(String(id || ''))) {
     if (root) root.textContent = 'Некорректный идентификатор видео.';
@@ -7,28 +19,74 @@ export async function mountPlayer(root, id) {
   }
 
   let destroyed = false;
-  const origin = window.location.origin;
-  const src = new URL('https://www.youtube.com/embed/' + encodeURIComponent(id));
-  src.searchParams.set('enablejsapi', '1');
-  src.searchParams.set('origin', origin);
-  src.searchParams.set('playsinline', '1');
-  src.searchParams.set('rel', '0');
-  src.searchParams.set('autoplay', '0');
-  src.searchParams.set('controls', '1');
+  root.innerHTML = '<div class="veyro-player"><div class="player-overlay"><span class="player-spinner"></span><b>Ищем доступный видеопоток…</b><small>Запросы выполняются через сервер Veyro</small></div><video controls playsinline preload="metadata"></video><div class="player-toolbar"><span id="veyroSource">Veyro Gateway</span><select id="veyroQuality" aria-label="Качество" disabled><option>Авто</option></select><button id="veyroRetry" type="button">Повторить</button></div></div>';
+  const video = root.querySelector('video');
+  const overlay = root.querySelector('.player-overlay');
+  const sourceLabel = root.querySelector('#veyroSource');
+  const quality = root.querySelector('#veyroQuality');
+  const retry = root.querySelector('#veyroRetry');
+  let activeUrls = [];
 
-  root.innerHTML = '<div class="veyro-player veyro-youtube-player"><iframe title="YouTube video player" src="' +
-    esc(src.toString()) +
-    '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>';
+  const showError = message => {
+    if (destroyed) return;
+    overlay.innerHTML = '<b>Не удалось получить видеопоток</b><small>' + esc(message) + '</small><small>Серверный шлюз работает, но источник не отдал совместимый поток.</small>';
+    overlay.hidden = false;
+  };
 
-  const frame = root.querySelector('iframe');
-  frame.addEventListener('error', () => {
-    if (!destroyed) root.insertAdjacentHTML('beforeend',
-      '<div class="player-embed-note">Не удалось загрузить YouTube-плеер. Проверьте соединение и попробуйте ещё раз.</div>');
+  async function load() {
+    if (destroyed) return;
+    overlay.hidden = false;
+    overlay.innerHTML = '<span class="player-spinner"></span><b>Подключаемся к видеопотоку…</b><small>Маршрут: браузер → Render → внешний источник</small>';
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    quality.disabled = true;
+    quality.innerHTML = '<option>Авто</option>';
+    let failures = [];
+    for (const provider of ['invidious', 'piped']) {
+      try {
+        const streams = await getStreams(provider, id);
+        if (!streams.length) throw new Error('Нет совместимых MP4-потоков Google Video');
+        streams.sort((a,b) => {
+          const qa = Number(String(a.quality).match(/\d+/)?.[0] || 0);
+          const qb = Number(String(b.quality).match(/\d+/)?.[0] || 0);
+          return qb - qa;
+        });
+        activeUrls = streams.map(s => ({ label: s.quality || 'Авто', url: '/api/stream?url=' + encodeURIComponent(s.url), provider }));
+        quality.innerHTML = activeUrls.map((s,i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
+        quality.disabled = activeUrls.length < 2;
+        sourceLabel.textContent = 'Через Render · ' + provider;
+        video.src = activeUrls[0].url;
+        video.load();
+        overlay.hidden = true;
+        video.play().catch(() => {});
+        return;
+      } catch (e) { failures.push(provider + ': ' + (e.message || 'ошибка')); }
+    }
+    showError(failures.join(' · ') || 'Нет доступных источников.');
+  }
+
+  quality.addEventListener('change', () => {
+    const selected = activeUrls[Number(quality.value)];
+    if (!selected) return;
+    const time = video.currentTime || 0;
+    const wasPlaying = !video.paused;
+    video.src = selected.url;
+    video.load();
+    video.currentTime = time;
+    if (wasPlaying) video.play().catch(() => {});
   });
+  retry.addEventListener('click', load);
+  video.addEventListener('error', () => {
+    if (!destroyed && video.currentSrc) showError('Ошибка передачи данных через Render. Попробуйте другой источник или повторите попытку.');
+  });
+  load();
 
   return () => {
     destroyed = true;
-    if (frame) frame.src = 'about:blank';
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
     root.replaceChildren();
   };
 }
