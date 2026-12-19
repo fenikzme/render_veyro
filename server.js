@@ -47,7 +47,7 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       } else {
-        instances.push('https://pipedapi.adminforge.de', 'https://pipedapi.privacyredirect.com', 'https://pipedapi.in.projectsegfau.lt');
+        instances.push('https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://pipedapi.privacyredirect.com', 'https://pipedapi.in.projectsegfau.lt');
         if (process.env.PIPED_INSTANCES) instances.push(...process.env.PIPED_INSTANCES.split(','));
         try {
           const list = await getJson('https://piped-instances.kavin.rocks/', 7000);
@@ -64,7 +64,7 @@ const server = http.createServer(async (req, res) => {
             ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
           const raw = provider === 'invidious' ? [...(data.formatStreams || []), ...(data.adaptiveFormats || [])] : (data.videoStreams || []).filter(s => !s.videoOnly);
-          const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
+          const streams = raw.filter(s => { const u = safeHttps(s.url); return u && (provider !== 'piped' || !/(^|\\.)googlevideo\\.com$/i.test(u.hostname)); }).map(s => ({
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
             container: s.container || s.format || s.type || s.mimeType || 'video'
           }));
