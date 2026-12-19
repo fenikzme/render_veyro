@@ -74,11 +74,13 @@ const server = http.createServer(async (req, res) => {
       const allowedStreamUrl = value => value.protocol === 'https:' && allowedHost(value.hostname) &&
         (value.hostname !== 'www.youtube.com' || value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback'));
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
+      const viaInvidiousProxy = target.hostname.endsWith('.chocolatemoo53.com') && /\/videoplayback$/i.test(target.pathname);
+      const requestOrigin = viaInvidiousProxy ? target.origin : 'https://www.youtube.com';
       const headers = {
         'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0',
         'Accept': '*/*',
-        'Referer': 'https://www.youtube.com/',
-        'Origin': 'https://www.youtube.com'
+        'Referer': requestOrigin + '/',
+        'Origin': requestOrigin
       };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
@@ -94,9 +96,22 @@ const server = http.createServer(async (req, res) => {
       if (isHlsManifest && req.method !== 'HEAD') {
         const manifest = await upstream.text();
         const routeSuffix = wantsProxy(req, url) ? '&route=proxy' : '';
+        // Invidious HLS playlists point directly at GoogleVideo. Their URLs
+        // are signed for the Invidious instance's egress IP; fetch them via
+        // that same instance's /videoplayback proxy to avoid HTTP 403.
+        const manifestProxyOrigin = target.origin;
         const relay = value => {
           try {
-            const resolved = new URL(value, finalUrl);
+            let resolved = new URL(value, finalUrl);
+            if (resolved.protocol === 'https:' &&
+                (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com')) &&
+                /\/videoplayback$/i.test(resolved.pathname)) {
+              const upstreamHost = resolved.hostname;
+              const proxied = new URL(manifestProxyOrigin + resolved.pathname);
+              proxied.search = resolved.search;
+              proxied.searchParams.set('host', upstreamHost);
+              resolved = proxied;
+            }
             if (!allowedStreamUrl(resolved)) return value;
             return '/api/stream?url=' + encodeURIComponent(resolved.href) + routeSuffix;
           } catch { return value; }
