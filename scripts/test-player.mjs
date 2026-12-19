@@ -146,12 +146,18 @@ try {
         await new Promise(resolve => setTimeout(resolve, 10000));
         const afterTime = video.currentTime;
         const mediaError = video.error ? { code: video.error.code, message: video.error.message } : null;
+        const expectedHeight = target.value === '-1'
+          ? null : numericHeight(target);
+        const resolutionMatches = expectedHeight === null ||
+          (video.videoHeight > 0 && video.videoHeight === expectedHeight);
         const transition = {
           from: previous, to: target.value, label: target.textContent,
-          beforeTime, afterTime, wasPlaying, pausedAfter: video.paused,
+          expectedHeight, beforeTime, afterTime, wasPlaying, pausedAfter: video.paused,
           videoWidth: video.videoWidth, videoHeight: video.videoHeight,
-          readyState: video.readyState, mediaError,
-          ok: quality.value === target.value && (!wasPlaying || (!video.paused && afterTime > beforeTime + 1))
+          resolutionMatches, readyState: video.readyState, mediaError,
+          ok: quality.value === target.value &&
+            (!wasPlaying || (!video.paused && afterTime > beforeTime + 1)) &&
+            resolutionMatches
         };
         result.quality.transitions.push(transition);
         if (!transition.ok) break;
