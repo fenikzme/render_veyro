@@ -104,14 +104,6 @@ const server = http.createServer(async (req, res) => {
       };
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
       const isInvidiousHost = host => host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'inv.nadeko.net' || host === 'invidious.nerdvpn.de' || host === 'invidious.privacyredirect.com';
-      // Invidious only rewrites the HLS variant into its own local playlist
-      // endpoint when local=true is present. That playlist then adds the
-      // original GoogleVideo host to each /videoplayback URL, allowing the
-      // instance to proxy the signed segment instead of redirecting Veyro
-      // straight to GoogleVideo (which causes an IP-bound 403).
-      if (isInvidiousHost(target.hostname) && /^\/api\/manifest\/hls_variant\//i.test(target.pathname)) {
-        target.searchParams.set('local', 'true');
-      }
       const viaInvidiousProxy = isInvidiousHost(target.hostname) && /^\/videoplayback(?:\/|$)/i.test(target.pathname);
       const requestOrigin = viaInvidiousProxy ? target.origin : 'https://www.youtube.com';
       const headers = {
@@ -170,14 +162,10 @@ const server = http.createServer(async (req, res) => {
                 (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com') ||
                  resolved.hostname === 'c.youtube.com' || resolved.hostname.endsWith('.c.youtube.com')) &&
                 /^\/videoplayback(?:\/|$)/i.test(resolved.pathname)) {
-              // Invidious HLS chunks use YouTube's path-style /videoplayback
-              // URL. Its local=true handler converts those path pairs into
-              // query parameters and fetches them through the same instance.
-              // Forwarding the path unchanged (the old implementation) causes
-              // the instance to reject chunk requests with HTTP 403.
-              // Mirror Invidious' own greedy /videoplayback path parser:
-              // restore MIME values, decode each path value once, and let
-              // Invidious choose the GoogleVideo host from fvip/mn.
+              // Mirror Invidious' local HLS playlist rewrite: decode the
+              // path pairs and pass the exact original GoogleVideo hostname
+              // as "host". Without it Invidious guesses from fvip/mn and can
+              // select a different edge, which rejects the signed segment.
               const rawPath = resolved.pathname
                 .replace(/^\/videoplayback\/?/i, '')
                 .replace(/\/$/, '')
@@ -192,7 +180,8 @@ const server = http.createServer(async (req, res) => {
               const chunkHost = params.get('hls_chunk_host') || '';
               const fvip = chunkHost.match(/r(\d+)---/i)?.[1];
               if (fvip && !params.has('fvip')) params.set('fvip', fvip);
-              params.set('local', 'true');
+              params.set('host', resolved.hostname);
+              params.delete('local');
               const proxied = new URL(manifestProxyOrigin + '/videoplayback');
               proxied.search = params.toString();
               resolved = proxied;
