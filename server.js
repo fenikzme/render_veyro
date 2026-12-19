@@ -243,7 +243,7 @@ const server = http.createServer(async (req, res) => {
       // Buffer only video segment responses so an empty response can be retried
       // on the same egress before it reaches the browser.
       let segmentBytes = null;
-      if (/^\\/videoplayback(?:\\/|$)/i.test(target.pathname) && req.method === 'GET') {
+      if (/^\/videoplayback(?:\/|$)/i.test(target.pathname) && req.method === 'GET') {
         for (let attempt = 0; attempt < 3; attempt++) {
           segmentBytes = Buffer.from(await upstream.arrayBuffer());
           if (segmentBytes.length > 0) break;
@@ -276,12 +276,10 @@ const server = http.createServer(async (req, res) => {
         const value = upstream.headers.get(name);
         if (value) responseHeaders[name] = value;
       }
+      if (segmentBytes) responseHeaders['Content-Length'] = String(segmentBytes.length);
       res.writeHead(upstream.status, responseHeaders);
       if (req.method === 'HEAD' || (!upstream.body && !segmentBytes)) return res.end();
-      if (segmentBytes) {
-        res.setHeader('Content-Length', String(segmentBytes.length));
-        return res.end(segmentBytes);
-      }
+      if (segmentBytes) return res.end(segmentBytes);
       const { Readable } = await import('node:stream');
       Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
       return;
