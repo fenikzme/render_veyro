@@ -56,7 +56,7 @@ body{background:radial-gradient(ellipse at 78% -15%,rgba(182,255,0,.13),transpar
  .veyro-control-row .vp-time{font-size:9px}
 }
 
-.vp-diagnostics-toggle{pointer-events:auto;margin-left:8px;border:1px solid #ffffff30;border-radius:6px;background:#111a0d;color:#d9ff8a;padding:4px 7px;font-size:9px;cursor:pointer}
+.vp-diagnostics-toggle{position:absolute;z-index:12;top:12px;right:12px;pointer-events:auto;border:1px solid #b6ff0066;border-radius:8px;background:#080d08e8;color:#d9ff8a;padding:8px 11px;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 2px 12px #0008}
 .vp-diagnostics{position:absolute;z-index:10;left:12px;right:12px;top:48px;bottom:58px;display:flex;flex-direction:column;min-height:0;background:#080d08f2;border:1px solid #b6ff0055;border-radius:10px;padding:10px;color:#eaffd8;text-align:left}
 .vp-diagnostics[hidden]{display:none}
 .vp-diagnostics header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:10px}
