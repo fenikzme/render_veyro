@@ -119,10 +119,27 @@ const server = http.createServer(async (req, res) => {
             if (resolved.protocol === 'https:' &&
                 (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com')) &&
                 /^\/videoplayback(?:\/|$)/i.test(resolved.pathname)) {
-              const upstreamHost = resolved.hostname;
-              const proxied = new URL(manifestProxyOrigin + resolved.pathname);
-              proxied.search = resolved.search;
-              proxied.searchParams.set('host', upstreamHost);
+              // Invidious HLS chunks use YouTube's path-style /videoplayback
+              // URL. Its local=true handler converts those path pairs into
+              // query parameters and fetches them through the same instance.
+              // Forwarding the path unchanged (the old implementation) causes
+              // the instance to reject chunk requests with HTTP 403.
+              const rawPath = resolved.pathname.replace(/^\/videoplayback\/?/i, '').replace(/\/$/, '');
+              const parts = rawPath ? rawPath.split('/') : [];
+              const params = new URLSearchParams(resolved.search);
+              for (let i = 0; i + 1 < parts.length; i += 2) {
+                let key, value;
+                try { key = decodeURIComponent(parts[i]); value = decodeURIComponent(parts[i + 1]); }
+                catch { key = parts[i]; value = parts[i + 1]; }
+                if (key) params.append(key, value);
+              }
+              const chunkHost = params.get('hls_chunk_host') || '';
+              const fvip = chunkHost.match(/r(\d+)---/i)?.[1];
+              if (fvip && !params.has('fvip')) params.set('fvip', fvip);
+              params.set('host', resolved.hostname);
+              params.set('local', 'true');
+              const proxied = new URL(manifestProxyOrigin + '/videoplayback');
+              proxied.search = params.toString();
               resolved = proxied;
             }
             if (!allowedStreamUrl(resolved)) return value;
