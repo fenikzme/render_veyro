@@ -148,7 +148,7 @@ const server = http.createServer(async (req, res) => {
             ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=false', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
           const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
-          const streams = raw.filter(s => { const u = safeHttps(s.url); return u && (provider !== 'piped' || !/(^|\.)googlevideo\.com$/i.test(u.hostname)); }).map(s => ({
+          const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
             container: s.container || s.format || s.type || s.mimeType || 'video'
           }));
@@ -157,6 +157,8 @@ const server = http.createServer(async (req, res) => {
             streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS' });
           }
           if (streams.length) return send(res, 200, { provider, streams });
+          lastError = base + ': API returned no supported video streams for this video ID.';
+          failures.push(lastError);
         } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); failures.push(lastError); }
       }
       const diagnostic = { provider, candidates: bases, failures, lastError };
