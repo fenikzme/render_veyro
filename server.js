@@ -25,6 +25,24 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
+    if (url.pathname === '/api/image') {
+      if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
+      const raw = url.searchParams.get('url');
+      if (!raw || raw.length > 2048) return send(res, 400, { error: { message: 'Image URL is missing or too long.' } });
+      let target;
+      try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid image URL.' } }); }
+      const imageHosts = new Set(['i.ytimg.com', 'img.youtube.com', 'yt3.ggpht.com']);
+      if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || !/^\\/(vi|vi_webp|an_webp|a)\\//.test(target.pathname)) {
+        return send(res, 403, { error: { message: 'Image host or path is not allowed.' } });
+      }
+      const upstream = await fetch(target, { headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, signal: AbortSignal.timeout(12000) });
+      const type = upstream.headers.get('content-type') || '';
+      if (!upstream.ok || !type.startsWith('image/')) return send(res, upstream.status || 502, { error: { message: 'Thumbnail source unavailable.' } });
+      const bytes = Buffer.from(await upstream.arrayBuffer());
+      if (bytes.length > 5 * 1024 * 1024) return send(res, 413, { error: { message: 'Image is too large.' } });
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': bytes.length, 'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(bytes);
+    }
     if (url.pathname.startsWith('/api/youtube/')) {
       if (!process.env.YOUTUBE_API_KEY) return send(res, 503, { error: { message: 'Server API key is not configured.' } });
       const endpoint = url.pathname.slice('/api/youtube/'.length).replace(/^\/+|\/+$/g, '');
