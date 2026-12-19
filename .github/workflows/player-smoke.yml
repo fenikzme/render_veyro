@@ -1,0 +1,48 @@
+name: Veyro player smoke test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyro-player-smoke
+  cancel-in-progress: true
+
+jobs:
+  playback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Allow Render deployment to finish
+        if: github.event_name == 'push'
+        run: sleep 120
+      - name: Test real video playback
+        run: npm run test:player
+        env:
+          VEYRO_BASE_URL: https://veyro-pk4d.onrender.com
+          VEYRO_TEST_VIDEO_ID: h6PrQRL47nM
+          VEYRO_TEST_TIMEOUT_MS: 120000
+      - name: Upload playback diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyro-player-smoke-report
+          path: artifacts/player-smoke.json
+          if-no-files-found: warn
+          retention-days: 14
