@@ -37,7 +37,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/api/proxy-status') {
-      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
+      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
     if (url.pathname === '/api/stream') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { message: 'Method not allowed.' } });
@@ -50,7 +50,7 @@ const server = http.createServer(async (req, res) => {
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
-      const upstream = await fetch(target, { method: req.method, headers, signal: AbortSignal.timeout(60000), redirect: 'follow' });
+      const upstream = await fetch(target, { method: req.method, headers, redirect: 'follow' });
       let finalUrl;
       try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
       if (!allowedHost(finalUrl.hostname) || finalUrl.protocol !== 'https:') {
