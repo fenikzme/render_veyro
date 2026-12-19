@@ -69,6 +69,7 @@ export async function mountPlayer(root, id) {
   let hideControlsTimer = null;
   let startupTimer = null;
   let startupRouteRetryUsed = false;
+  let stallTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
       <video playsinline preload="metadata" disablepictureinpicture="false"></video>
@@ -95,6 +96,8 @@ export async function mountPlayer(root, id) {
           <button class="vp-fullscreen" type="button" aria-label="На весь экран">⛶</button>
         </div>
       </div>
+      <iframe class="vp-native-frame" title="Стандартный YouTube-плеер" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen hidden style="position:absolute;inset:0;width:100%;height:100%;border:0;z-index:5"></iframe>
+      <button class="vp-native-fallback-button" type="button" hidden style="position:absolute;left:50%;top:58%;transform:translate(-50%,-50%);z-index:8">Открыть стандартный YouTube-плеер</button>
       <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span></div>
       <section class="vp-diagnostics" hidden aria-label="Диагностика воспроизведения"><header><b>Диагностика плеера</b><span class="vp-diagnostics-summary">Ожидание…</span><button class="vp-diagnostics-copy" type="button">Копировать отчёт</button><button class="vp-diagnostics-close" type="button" aria-label="Закрыть">×</button></header><pre class="vp-diagnostics-log"></pre></section>
       <button class="vp-retry" type="button" hidden>Повторить подключение</button>
@@ -117,6 +120,8 @@ export async function mountPlayer(root, id) {
   const source = root.querySelector('.vp-source');
   const retry = root.querySelector('.vp-retry');
   const controls = root.querySelector('.veyro-controls');
+  const nativeFrame = root.querySelector('.vp-native-frame');
+  const nativeFallbackButton = root.querySelector('.vp-native-fallback-button');
   const diagnostics = root.querySelector('.vp-diagnostics');
   const diagnosticsLog = root.querySelector('.vp-diagnostics-log');
   const diagnosticsSummary = root.querySelector('.vp-diagnostics-summary');
@@ -153,6 +158,46 @@ export async function mountPlayer(root, id) {
     overlay.hidden = false;
     retry.hidden = !isError;
   };
+  function showNativeFallbackOption(message = 'Можно переключиться на стандартный YouTube-плеер.') {
+    nativeFallbackButton.hidden = false;
+    retry.hidden = false;
+    retry.textContent = 'Повторить плеер Veyro';
+    if (message) source.textContent = message;
+  }
+  function activateNativeFallback() {
+    clearTimeout(startupTimer);
+    clearTimeout(stallTimer);
+    startupTimer = null;
+    stallTimer = null;
+    clearHls();
+    video.pause();
+    video.hidden = true;
+    controls.hidden = true;
+    quality.hidden = true;
+    audioSelect.hidden = true;
+    centerPlay.parentElement.hidden = true;
+    nativeFallbackButton.hidden = true;
+    nativeFrame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?playsinline=1&rel=0';
+    nativeFrame.hidden = false;
+    overlay.hidden = true;
+    retry.hidden = false;
+    retry.textContent = 'Вернуться к плееру Veyro';
+    source.textContent = 'Стандартный YouTube-плеер';
+  }
+  function armStallWatch() {
+    clearTimeout(stallTimer);
+    if (destroyed || video.paused || video.ended || !video.currentSrc || !nativeFrame.hidden) return;
+    const observedTime = video.currentTime;
+    stallTimer = setTimeout(() => {
+      if (destroyed || video.paused || video.ended || !nativeFrame.hidden) return;
+      if (video.currentTime <= observedTime + 0.15) {
+        diag('Длительная остановка воспроизведения', {
+          detail: 'currentTime=' + video.currentTime.toFixed(2) + ' · readyState=' + video.readyState
+        });
+        showNativeFallbackOption('Воспроизведение остановилось. Можно открыть стандартный YouTube-плеер.');
+      } else armStallWatch();
+    }, 15000);
+  }
 
   function updatePlayState() {
     const playing = !video.paused && !video.ended;
@@ -202,9 +247,18 @@ export async function mountPlayer(root, id) {
     clearTimeout(startupTimer);
     startupTimer = null;
     clearHls();
+    clearTimeout(stallTimer);
+    stallTimer = null;
+    nativeFrame.hidden = true;
+    nativeFrame.removeAttribute('src');
+    nativeFallbackButton.hidden = true;
     video.hidden = false;
+    controls.hidden = false;
     quality.hidden = false;
+    audioSelect.hidden = false;
+    centerPlay.parentElement.hidden = false;
     retry.hidden = true;
+    retry.textContent = 'Повторить подключение';
     activeUrls = [];
     activeIndex = 0;
     overlay.hidden = false;
@@ -434,6 +488,7 @@ export async function mountPlayer(root, id) {
               }
               setOverlay('Не удалось воспроизвести HLS-поток',
                 detail || 'Источник найден, но передача сегментов завершилась ошибкой. Попробуйте повторить подключение.', true);
+              showNativeFallbackOption('HLS-источник отклонил сегменты.');
             }
           });
           hls.loadSource(selected.url);
@@ -477,7 +532,7 @@ export async function mountPlayer(root, id) {
           overlay.hidden = true;
           retry.hidden = false;
           retry.textContent = 'Повторить подключение';
-          source.textContent = 'Источник пока не отдал первый кадр. Можно повторить подключение.';
+          showNativeFallbackOption('Источник не отдал первый кадр. Можно повторить подключение или открыть стандартный плеер.');
           shell.classList.add('controls-visible');
           updatePlayState();
           startupTimer = null;
@@ -499,9 +554,9 @@ export async function mountPlayer(root, id) {
   play.addEventListener('click', togglePlay);
   centerPlay.addEventListener('click', togglePlay);
   video.addEventListener('click', togglePlay);
-  video.addEventListener('play', updatePlayState);
-  video.addEventListener('pause', updatePlayState);
-  video.addEventListener('timeupdate', updateTime);
+  video.addEventListener('play', () => { updatePlayState(); armStallWatch(); });
+  video.addEventListener('pause', () => { clearTimeout(stallTimer); stallTimer = null; updatePlayState(); });
+  video.addEventListener('timeupdate', () => { updateTime(); armStallWatch(); });
   video.addEventListener('durationchange', updateTime);
   video.addEventListener('loadedmetadata', updateTime);
   const revealReadyPlayer = () => {
@@ -513,17 +568,23 @@ export async function mountPlayer(root, id) {
   video.addEventListener('loadeddata', revealReadyPlayer);
   video.addEventListener('canplay', revealReadyPlayer);
   video.addEventListener('ended', () => { updatePlayState(); shell.classList.add('controls-visible'); });
-  video.addEventListener('waiting', () => { if (!destroyed) source.textContent = 'Буферизация…'; });
+  video.addEventListener('waiting', () => {
+    if (!destroyed) source.textContent = 'Буферизация…';
+    armStallWatch();
+  });
+  video.addEventListener('stalled', armStallWatch);
   video.addEventListener('playing', () => {
     revealReadyPlayer();
     source.textContent = 'Воспроизводится через Veyro';
+    armStallWatch();
   });
   video.addEventListener('error', () => {
     diag('HTMLVideoElement error', { detail: 'code=' + (video.error?.code ?? '?') + ' · message=' + (video.error?.message || '') });
     if (!destroyed && video.currentSrc) {
       source.textContent = 'Ошибка потока';
       setOverlay('Поток оборвался или не поддерживается браузером',
-        'Попробуйте другое качество или повторите подключение.', true);
+        'Повторите подключение или откройте стандартный YouTube-плеер.', true);
+      showNativeFallbackOption('Поток Veyro завершился с ошибкой.');
     }
   });
 
@@ -643,6 +704,7 @@ export async function mountPlayer(root, id) {
     } catch {}
   });
   retry.addEventListener('click', () => load());
+  nativeFallbackButton.addEventListener('click', activateNativeFallback);
   shell.addEventListener('mousemove', showControls);
   shell.addEventListener('pointerdown', showControls);
   shell.addEventListener('touchstart', showControls, { passive: true });
@@ -665,6 +727,7 @@ export async function mountPlayer(root, id) {
     destroyed = true;
     clearTimeout(hideControlsTimer);
     clearTimeout(startupTimer);
+    clearTimeout(stallTimer);
     clearHls();
     video.pause();
     video.removeAttribute('src');
