@@ -53,7 +53,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
       const route = url.searchParams.get('route') === 'proxy' ? 'proxy' : 'direct';
       if (route === 'proxy' && !proxyDispatcher) return send(res, 503, { ok: false, route, error: 'Серверный узел не настроен.' });
-      const probe = await routedFetch('https://api.ipify.org?format=json', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) }, req, url);
+      let probe;
+      try {
+        probe = await routedFetch('https://api.ipify.org?format=json', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) }, req, url);
+      } catch (error) {
+        return send(res, 502, { ok: false, route, error: error?.message || 'Fetch failed', code: error?.cause?.code || error?.code || null, cause: error?.cause?.name || null });
+      }
       if (!probe.ok) return send(res, 502, { ok: false, route, error: 'Узел не ответил: HTTP ' + probe.status });
       const result = await probe.json().catch(() => ({}));
       if (!result.ip) return send(res, 502, { ok: false, route, error: 'Не удалось определить внешний IP узла.' });
