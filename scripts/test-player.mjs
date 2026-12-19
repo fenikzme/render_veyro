@@ -97,7 +97,8 @@ try {
     const quality = root.querySelector('.vp-quality');
     if (quality && !quality.disabled && quality.options.length > 1) {
       const previous = quality.value;
-      quality.value = quality.options[quality.options.length - 1].value;
+      const alternate = Array.from(quality.options).find(option => option.value !== previous);
+      quality.value = alternate?.value ?? previous;
       quality.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise(resolve => setTimeout(resolve, 2500));
       result.quality = { previous, selected: quality.value, options: quality.options.length, ok: quality.value !== previous };
@@ -108,7 +109,8 @@ try {
     const audio = root.querySelector('.vp-audio');
     if (audio && !audio.disabled && audio.options.length > 1) {
       const previous = audio.value;
-      audio.value = audio.options[1].value;
+      const alternate = Array.from(audio.options).find(option => option.value !== previous);
+      audio.value = alternate?.value ?? previous;
       audio.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise(resolve => setTimeout(resolve, 1000));
       result.audio = { previous, selected: audio.value, options: audio.options.length, ok: audio.value !== previous };
@@ -127,6 +129,8 @@ try {
   check('audio-track-control', interactions.audio?.skipped || Boolean(interactions.audio?.ok),
     JSON.stringify(interactions.audio));
   report.interactions = interactions;
+  check('no-uncaught-page-errors', report.pageErrors.length === 0,
+    report.pageErrors.join(' | ') || 'No uncaught page errors');
 
   const state = await page.evaluate(() => {
     const v = window.__veyroSmokeVideo;
