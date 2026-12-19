@@ -146,7 +146,7 @@ try {
     return v ? {
       currentTime: v.currentTime, paused: v.paused, readyState: v.readyState,
       networkState: v.networkState, error: v.error ? { code: v.error.code, message: v.error.message } : null,
-      diagnostics: document.querySelector('.vp-diagnostics-log')?.textContent?.slice(-5000) || ''
+      diagnostics: ''
     } : null;
   });
   check('player-mounted', Boolean(state), state ? 'Player video element created' : 'No video element');
