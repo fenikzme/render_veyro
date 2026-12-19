@@ -31,7 +31,18 @@ const server = http.createServer(async (req, res) => {
       const provider = parts[2], id = parts[3] || '';
       if (!['invidious','piped'].includes(provider) || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return send(res, 400, { error: { message: 'Invalid player request.' } });
       const safeHttps = value => { try { const u = new URL(value); return u.protocol === 'https:' ? u : null; } catch { return null; } };
-      const getJson = async (target, ms=9000) => { const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('Upstream HTTP ' + r.status); return r.json(); };
+      const getJson = async (target, ms=9000) => {
+        const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'error' });
+        const contentType = (r.headers.get('content-type') || 'unknown').split(';')[0];
+        const body = await r.text();
+        if (!r.ok) throw new Error('Upstream HTTP ' + r.status + ' (' + contentType + ')');
+        if (!contentType.includes('json')) {
+          const preview = body.replace(/\\s+/g, ' ').slice(0, 100);
+          throw new Error('Upstream returned non-JSON (' + contentType + '): ' + (preview || 'empty response'));
+        }
+        try { return JSON.parse(body); }
+        catch { throw new Error('Upstream returned invalid JSON (' + contentType + ').'); }
+      };
       const instances = [];
       let lastError = 'No candidate instances found.';
       const failures = [];
