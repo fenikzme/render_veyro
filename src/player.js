@@ -1,7 +1,8 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 async function getStreams(provider, id) {
-  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), { cache: 'no-store' });
+  const vpn = localStorage.getItem('veyro:vpn') === 'on';
+  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), { cache: 'no-store', headers: { 'X-Veyro-Route': vpn ? 'proxy' : 'direct' } });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !Array.isArray(data.streams)) throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
   return data.streams.filter(item => {
@@ -52,7 +53,8 @@ export async function mountPlayer(root, id) {
           const qb = Number(String(b.quality).match(/\d+/)?.[0] || 0);
           return qb - qa;
         });
-        activeUrls = streams.map(s => ({ label: s.quality || 'Авто', url: '/api/stream?url=' + encodeURIComponent(s.url), provider }));
+        const routeParam = localStorage.getItem('veyro:vpn') === 'on' ? '&route=proxy' : '';
+        activeUrls = streams.map(s => ({ label: s.quality || 'Авто', url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam, provider }));
         quality.innerHTML = activeUrls.map((s,i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
         quality.disabled = activeUrls.length < 2;
         sourceLabel.textContent = 'Через Render · ' + provider;
