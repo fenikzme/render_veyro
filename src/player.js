@@ -436,15 +436,22 @@ export async function mountPlayer(root, id) {
         // Attaching HLS or assigning video.src does not mean playback is ready.
         clearTimeout(startupTimer);
         startupTimer = setTimeout(() => {
-          if (destroyed || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
+          if (destroyed) return;
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            // Recover the UI even if a browser skipped a media readiness event.
+            overlay.hidden = true;
+            retry.hidden = true;
+            updatePlayState();
+            startupTimer = null;
+            return;
+          }
           diag('Долгое ожидание первого кадра', {
             provider,
             instance: selected.instance,
             detail: 'readyState=' + video.readyState + ' · networkState=' + video.networkState
           });
-          // A slow HLS source can deliver its first frame after 22 seconds.
-          // Do not turn a slow start into a fatal overlay that blocks the player.
-          // Reveal the normal play control and let the user start as soon as data arrives.
+          // A slow HLS source can deliver its first frame after this timer.
+          // Never put a fatal overlay over a stream that may still recover.
           overlay.hidden = true;
           retry.hidden = true;
           source.textContent = 'Ожидаем первый кадр… нажмите ▶, когда видео будет готово';
@@ -474,19 +481,18 @@ export async function mountPlayer(root, id) {
   video.addEventListener('timeupdate', updateTime);
   video.addEventListener('durationchange', updateTime);
   video.addEventListener('loadedmetadata', updateTime);
-  video.addEventListener('loadeddata', () => {
+  const revealReadyPlayer = () => {
     clearTimeout(startupTimer);
     startupTimer = null;
     overlay.hidden = true;
     retry.hidden = true;
-  });
+  };
+  video.addEventListener('loadeddata', revealReadyPlayer);
+  video.addEventListener('canplay', revealReadyPlayer);
   video.addEventListener('ended', () => { updatePlayState(); shell.classList.add('controls-visible'); });
   video.addEventListener('waiting', () => { if (!destroyed) source.textContent = 'Буферизация…'; });
   video.addEventListener('playing', () => {
-    clearTimeout(startupTimer);
-    startupTimer = null;
-    overlay.hidden = true;
-    retry.hidden = true;
+    revealReadyPlayer();
     source.textContent = 'Воспроизводится через Veyro';
   });
   video.addEventListener('error', () => {
