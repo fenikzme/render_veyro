@@ -189,6 +189,23 @@ const server = http.createServer(async (req, res) => {
               localPlaylist.searchParams.set('local', 'true');
               resolved = localPlaylist;
             }
+            // Invidious may redirect an HLS playlist request from its public
+            // API hostname to a Companion host. The playlist can still contain
+            // segment URLs pointing at the original hostname; following those
+            // URLs causes a second redirect and can produce HTTP 403. Pin every
+            // local /videoplayback segment to the host that actually served this
+            // playlist (manifestProxyOrigin), keeping the signed URL unchanged.
+            if (resolved.protocol === 'https:' &&
+                isInvidiousHost(resolved.hostname) &&
+                /^\/videoplayback(?:\/|$)/i.test(resolved.pathname)) {
+              try {
+                const actualPlaylistHost = new URL(manifestProxyOrigin);
+                if (isInvidiousHost(actualPlaylistHost.hostname) &&
+                    actualPlaylistHost.hostname !== resolved.hostname) {
+                  resolved = new URL(resolved.pathname + resolved.search, actualPlaylistHost.origin);
+                }
+              } catch {}
+            }
             if (resolved.protocol === 'https:' &&
                 (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com') ||
                  resolved.hostname === 'c.youtube.com' || resolved.hostname.endsWith('.c.youtube.com')) &&
