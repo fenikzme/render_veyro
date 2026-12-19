@@ -32,7 +32,7 @@ const server = http.createServer(async (req, res) => {
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid image URL.' } }); }
       const imageHosts = new Set(['i.ytimg.com', 'img.youtube.com', 'yt3.ggpht.com']);
-      if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || !/^\\/(vi|vi_webp|an_webp|a)\\//.test(target.pathname)) {
+      if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || /^\/(vi|vi_webp|an_webp|a)\//.test(target.pathname) === false) {
         return send(res, 403, { error: { message: 'Image host or path is not allowed.' } });
       }
       const upstream = await fetch(target, { headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, signal: AbortSignal.timeout(12000) });
