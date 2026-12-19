@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProxyAgent, setGlobalDispatcher } from 'undici';
+import { Agent, ProxyAgent } from 'undici';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 10000);
@@ -10,6 +10,8 @@ const PORT = Number(process.env.PORT || 10000);
 // Optional outbound proxy for all server-side fetch() requests.
 // Keep credentials in Render environment variables; never log the URL.
 const OUTBOUND_PROXY_URL = (process.env.OUTBOUND_PROXY_URL || '').trim();
+let proxyDispatcher = null;
+const directDispatcher = new Agent();
 if (OUTBOUND_PROXY_URL) {
   let proxyUrl;
   try { proxyUrl = new URL(OUTBOUND_PROXY_URL); }
@@ -17,7 +19,15 @@ if (OUTBOUND_PROXY_URL) {
   if (!['http:', 'https:'].includes(proxyUrl.protocol) || !proxyUrl.hostname || !proxyUrl.port) {
     throw new Error('OUTBOUND_PROXY_URL must be an HTTP(S) proxy URL with a host and port.');
   }
-  setGlobalDispatcher(new ProxyAgent(OUTBOUND_PROXY_URL));
+  proxyDispatcher = new ProxyAgent(OUTBOUND_PROXY_URL);
+}
+function wantsProxy(req, url) {
+  return req.headers['x-veyro-route'] === 'proxy' || url?.searchParams?.get('route') === 'proxy';
+}
+async function routedFetch(target, init, req, url) {
+  const useProxy = wantsProxy(req, url);
+  if (useProxy && !proxyDispatcher) throw new Error('Встроенный VPN недоступен: серверный узел не настроен.');
+  return fetch(target, { ...init, dispatcher: useProxy ? proxyDispatcher : directDispatcher });
 }
 const ALLOWED = new Set(['search', 'videos', 'videos/rate', 'channels', 'playlistItems', 'playlists', 'subscriptions']);
 const TYPES = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp', '.json':'application/json; charset=utf-8' };
@@ -37,7 +47,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/api/proxy-status') {
-      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
+      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), vpnAvailable: Boolean(proxyDispatcher), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
     if (url.pathname === '/api/stream') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { message: 'Method not allowed.' } });
@@ -50,7 +60,7 @@ const server = http.createServer(async (req, res) => {
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
-      const upstream = await fetch(target, { method: req.method, headers, redirect: 'follow' });
+      const upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
       let finalUrl;
       try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
       if (!allowedHost(finalUrl.hostname) || finalUrl.protocol !== 'https:') {
@@ -80,7 +90,7 @@ const server = http.createServer(async (req, res) => {
       if (!['invidious','piped'].includes(provider) || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return send(res, 400, { error: { message: 'Invalid player request.' } });
       const safeHttps = value => { try { const u = new URL(value); return u.protocol === 'https:' ? u : null; } catch { return null; } };
       const getJson = async (target, ms=9000) => {
-        const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'error' });
+        const r = await routedFetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms), redirect:'error' }, req, url);
         const contentType = (r.headers.get('content-type') || 'unknown').split(';')[0];
         const body = await r.text();
         if (!r.ok) throw new Error('Upstream HTTP ' + r.status + ' (' + contentType + ')');
@@ -151,7 +161,7 @@ const server = http.createServer(async (req, res) => {
       if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || !safeImagePath || (!videoThumbPath && !channelImagePath)) {
         return send(res, 403, { error: { message: 'Image host or path is not allowed.' } });
       }
-      const upstream = await fetch(target, { headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, signal: AbortSignal.timeout(12000) });
+      const upstream = await routedFetch(target, { headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, signal: AbortSignal.timeout(12000) }, req, url);
       const type = upstream.headers.get('content-type') || '';
       if (!upstream.ok || !type.startsWith('image/')) return send(res, upstream.status || 502, { error: { message: 'Thumbnail source unavailable.' } });
       const bytes = Buffer.from(await upstream.arrayBuffer());
@@ -171,7 +181,7 @@ const server = http.createServer(async (req, res) => {
       if (req.headers.authorization) headers.Authorization = req.headers.authorization;
       let body;
       if (req.method === 'POST') { headers['Content-Type'] = req.headers['content-type'] || 'application/json'; body = await readBody(req); }
-      const response = await fetch(upstream, { method: req.method, headers, body });
+      const response = await routedFetch(upstream, { method: req.method, headers, body }, req, url);
       const payload = await response.text();
       return send(res, response.status, payload, response.headers.get('content-type') || 'application/json; charset=utf-8');
     }
