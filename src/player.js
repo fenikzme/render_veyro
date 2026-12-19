@@ -1,35 +1,34 @@
-const API='/api/player';
-const PROVIDERS=['invidious','piped'];
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rank=s=>Number.parseInt(String(s.quality||'').match(/\d+/)?.[0]||'0',10);
-let hlsLoader=null,shakaLoader=null;
-async function ensureShaka(){if(window.shaka?.Player)return window.shaka;if(!shakaLoader)shakaLoader=(async()=>{for(const src of ['https://cdn.jsdelivr.net/npm/shaka-player@4.12.8/dist/shaka-player.compiled.js','https://unpkg.com/shaka-player@4.12.8/dist/shaka-player.compiled.js']){try{await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=reject;document.head.append(s);});if(window.shaka?.Player)return window.shaka;}catch{}}throw new Error('Не удалось загрузить DASH-поддержку.');})();return shakaLoader;}
-async function ensureHls(){if(window.Hls)return window.Hls;if(!hlsLoader)hlsLoader=(async()=>{for(const src of ['https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js','https://unpkg.com/hls.js@1.6.13/dist/hls.min.js']){try{await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=reject;document.head.append(s);});if(window.Hls)return window.Hls;}catch{}}throw new Error('Не удалось загрузить HLS-поддержку.');})();return hlsLoader;}
-async function getStreams(provider,id){const started=Date.now();const r=await fetch(API+'/'+provider+'/'+encodeURIComponent(id),{cache:'no-store'});const d=await r.json().catch(()=>({}));if(!r.ok){const error=new Error(d?.error?.message||provider+' unavailable');error.httpStatus=r.status;error.serverDetail=d?.error?.detail||null;error.elapsed=Date.now()-started;throw error;}return(d.streams||[]).filter(s=>s.url&&/^https:\/\//i.test(s.url));}
-export async function mountPlayer(root,id){
- if(!root||!id)return;let destroyed=false,providerIndex=0,streams=[],streamIndex=0,generation=0,fallback=false,diagnostics=[];
- const log=(event,details={})=>{diagnostics.push({time:new Date().toISOString(),event,...details});if(diagnostics.length>80)diagnostics.shift();const out=root.querySelector('#playerDiagnosticsText');if(out)out.textContent=JSON.stringify({videoId:id,events:diagnostics},null,2);};
- root.innerHTML='<div class="veyro-player"><video id="veyroVideo" controls playsinline preload="metadata"></video><div class="player-overlay" id="playerOverlay"><span class="player-spinner"></span><b>Подключаем видеоплеер…</b><small>Проверяем доступность воспроизведения</small></div><div class="player-toolbar"><span id="playerSource">Подключение…</span><select id="playerQuality" aria-label="Качество видео" disabled></select><button id="playerRetry" type="button">Повторить</button><button id="playerDiagToggle" type="button">Логи</button></div><section id="playerDiagPanel" hidden style="position:absolute;z-index:5;left:10px;right:10px;top:10px;bottom:54px;overflow:auto;background:#10150ef2;color:#eaf1e4;border:1px solid #536044;border-radius:12px;padding:12px;font:11px/1.5 monospace"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="margin-right:auto">Диагностика плеера</b><button id="playerDiagCopy" type="button">Копировать логи</button><button id="playerDiagClose" type="button">×</button></div><p style="font:11px/1.4 sans-serif;color:#aab3a2">Здесь сохраняются технические события текущего запуска. Логи не отправляются автоматически.</p><pre id="playerDiagnosticsText" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0">Ожидание событий…</pre></section></div>';
- let video=root.querySelector('#veyroVideo'),overlay=root.querySelector('#playerOverlay'),source=root.querySelector('#playerSource'),quality=root.querySelector('#playerQuality'),panel=root.querySelector('#playerDiagPanel'),hlsInstance=null,shakaInstance=null;
- const status=(a,b)=>{overlay.hidden=false;overlay.innerHTML='<span class="player-spinner"></span><b>'+esc(a)+'</b><small>'+esc(b||'')+'</small>';};
- const hide=()=>{overlay.hidden=true;};
- const refreshLogs=()=>{const out=root.querySelector('#playerDiagnosticsText');if(out)out.textContent=JSON.stringify({videoId:id,events:diagnostics},null,2);};
- log('player-mounted',{userAgent:navigator.userAgent,online:navigator.onLine});
- const play=async n=>{streamIndex=n;const s=streams[n];if(!s){log('stream-missing',{index:n});return;}source.textContent=(s.provider==='invidious'?'Источник A':'Источник B')+' · '+s.quality;quality.value=String(n);if(hlsInstance){hlsInstance.destroy();hlsInstance=null;}if(shakaInstance){await shakaInstance.destroy();shakaInstance=null;}video.removeAttribute('src');video.load();log('stream-selected',{provider:s.provider,quality:s.quality,container:s.container});if(/\.m3u8(?:$|\?)/i.test(s.url)){if(video.canPlayType('application/vnd.apple.mpegurl')){video.src=s.url;}else{const Hls=await ensureHls();if(!Hls.isSupported())throw new Error('HLS не поддерживается браузером.');hlsInstance=new Hls({enableWorker:true,lowLatencyMode:false});hlsInstance.on(Hls.Events.ERROR,(_,data)=>log('hls-error',{type:data.type,details:data.details,fatal:data.fatal}));hlsInstance.loadSource(s.url);hlsInstance.attachMedia(video);}}else if(/\.mpd(?:$|\?)/i.test(s.url)||/dash/i.test(s.container||'')){const shaka=await ensureShaka();shaka.polyfill.installAll();if(!shaka.Player.isBrowserSupported())throw new Error('MPEG-DASH не поддерживается этим браузером.');shakaInstance=new shaka.Player(video);shakaInstance.addEventListener('error',event=>log('dash-error',{code:event.detail?.code,category:event.detail?.category,severity:event.detail?.severity}));await shakaInstance.load(s.url);}else{video.src=s.url;}try{await video.play();log('play-request-accepted');}catch(e){log('play-request-rejected',{name:e.name,message:e.message});status('Нажмите ▶ для воспроизведения','Автозапуск заблокирован браузером.');}};
- const load=async()=>{const run=++generation;streams=[];quality.disabled=true;quality.innerHTML='';for(;providerIndex<PROVIDERS.length;providerIndex++){const p=PROVIDERS[providerIndex];status('Проверяем источник','Получаем информацию о доступности');log('source-check-start',{provider:p});try{const found=await getStreams(p,id);if(run!==generation||destroyed)return;log('source-check-success',{provider:p,streamCount:found.length});const sorted=found.sort((a,b)=>rank(b)-rank(a));if(sorted.length){streams=sorted;quality.innerHTML=sorted.map((s,i)=>'<option value="'+i+'">'+esc(s.quality)+' · '+esc(s.container)+'</option>').join('');quality.disabled=sorted.length<2;try{await play(0);}catch(e){log('stream-setup-error',{name:e.name,message:e.message});status('Не удалось подготовить воспроизведение',e.message);}return;}}catch(e){log('source-check-failed',{provider:p,httpStatus:e.httpStatus||null,elapsedMs:e.elapsed||null,name:e.name,message:e.message,serverDetail:e.serverDetail||null});source.textContent='Источник недоступен';}}
- if(run!==generation||destroyed)return;fallback=true;log('no-stream-available');status('Не удалось получить видеопоток','Откройте «Логи» и скопируйте диагностику.');source.textContent='Нет доступного источника';quality.disabled=true;};
- video.addEventListener('loadstart',()=>log('media-loadstart'));
- video.addEventListener('loadedmetadata',()=>{log('media-metadata',{duration:Number.isFinite(video.duration)?video.duration:null,videoWidth:video.videoWidth,videoHeight:video.videoHeight});hide();});
- video.addEventListener('canplay',()=>log('media-canplay'));
- video.addEventListener('playing',()=>{log('media-playing');hide();});
- video.addEventListener('waiting',()=>log('media-waiting'));
- video.addEventListener('stalled',()=>log('media-stalled'));
- video.addEventListener('ended',()=>log('media-ended'));
- video.addEventListener('error',()=>{const e=video.error;log('media-error',{code:e?.code||null,message:e?.message||null,networkState:video.networkState,readyState:video.readyState});if(destroyed||fallback)return;if(streamIndex+1<streams.length){status('Поток не запустился','Проверяем другой вариант качества.');play(streamIndex+1).catch(err=>log('fallback-play-error',{message:err.message}));}else{providerIndex=PROVIDERS.indexOf(streams[0]?.provider||'invidious')+1;load();}});
- quality.addEventListener('change',()=>play(Number(quality.value)).catch(e=>{log('quality-change-error',{message:e.message});status('Ошибка переключения качества',e.message);}));
- root.querySelector('#playerRetry').addEventListener('click',()=>{log('manual-retry');generation++;providerIndex=0;fallback=false;load();});
- root.querySelector('#playerDiagToggle').addEventListener('click',()=>{panel.hidden=!panel.hidden;refreshLogs();});
- root.querySelector('#playerDiagClose').addEventListener('click',()=>panel.hidden=true);
- root.querySelector('#playerDiagCopy').addEventListener('click',async()=>{refreshLogs();const value=root.querySelector('#playerDiagnosticsText').textContent;try{await navigator.clipboard.writeText(value);root.querySelector('#playerDiagCopy').textContent='Скопировано';}catch{const area=document.createElement('textarea');area.value=value;panel.append(area);area.select();document.execCommand('copy');area.remove();root.querySelector('#playerDiagCopy').textContent='Скопировано';}});
- await load();return()=>{destroyed=true;generation++;video?.pause();hlsInstance?.destroy();shakaInstance?.destroy();video?.removeAttribute('src');video?.load();};
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+export async function mountPlayer(root, id) {
+  if (!root || !/^[a-zA-Z0-9_-]{11}$/.test(String(id || ''))) {
+    if (root) root.textContent = 'Некорректный идентификатор видео.';
+    return () => {};
+  }
+
+  let destroyed = false;
+  const origin = window.location.origin;
+  const src = new URL('https://www.youtube.com/embed/' + encodeURIComponent(id));
+  src.searchParams.set('enablejsapi', '1');
+  src.searchParams.set('origin', origin);
+  src.searchParams.set('playsinline', '1');
+  src.searchParams.set('rel', '0');
+  src.searchParams.set('autoplay', '0');
+  src.searchParams.set('controls', '1');
+
+  root.innerHTML = '<div class="veyro-player veyro-youtube-player"><iframe title="YouTube video player" src="' +
+    esc(src.toString()) +
+    '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>';
+
+  const frame = root.querySelector('iframe');
+  frame.addEventListener('error', () => {
+    if (!destroyed) root.insertAdjacentHTML('beforeend',
+      '<div class="player-embed-note">Не удалось загрузить YouTube-плеер. Проверьте соединение и попробуйте ещё раз.</div>');
+  });
+
+  return () => {
+    destroyed = true;
+    if (frame) frame.src = 'about:blank';
+    root.replaceChildren();
+  };
 }
