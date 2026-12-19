@@ -25,6 +25,12 @@ function wantsProxy(req, url) {
   const requested = req.headers['x-veyro-route'] === 'proxy' || url?.searchParams?.get('route') === 'proxy';
   // Never send YouTube OAuth bearer tokens or API-key requests through an untrusted public relay.
   if (url?.pathname?.startsWith('/api/youtube/') || url?.pathname === '/api/image') return false;
+  // Invidious HLS manifests and their signed media segments are tied to the
+  // outbound IP that created the URL. Keep player API requests and every
+  // subsequent stream-relay request on the same configured proxy egress;
+  // direct-first fallback can silently change IP and invalidate signatures.
+  const mediaRequest = url?.pathname?.startsWith('/api/player/') || url?.pathname === '/api/stream';
+  if (mediaRequest && proxyDispatcher) return true;
   return requested;
 }
 async function routedFetch(target, init, req, url) {
