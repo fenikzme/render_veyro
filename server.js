@@ -104,6 +104,14 @@ const server = http.createServer(async (req, res) => {
       };
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
       const isInvidiousHost = host => host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'inv.nadeko.net' || host === 'invidious.nerdvpn.de' || host === 'invidious.privacyredirect.com';
+      // Invidious only rewrites the HLS variant into its own local playlist
+      // endpoint when local=true is present. That playlist then adds the
+      // original GoogleVideo host to each /videoplayback URL, allowing the
+      // instance to proxy the signed segment instead of redirecting Veyro
+      // straight to GoogleVideo (which causes an IP-bound 403).
+      if (isInvidiousHost(target.hostname) && /^\/api\/manifest\/hls_variant\//i.test(target.pathname)) {
+        target.searchParams.set('local', 'true');
+      }
       const viaInvidiousProxy = isInvidiousHost(target.hostname) && /^\/videoplayback(?:\/|$)/i.test(target.pathname);
       const requestOrigin = viaInvidiousProxy ? target.origin : 'https://www.youtube.com';
       const headers = {
