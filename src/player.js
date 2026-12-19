@@ -1,24 +1,36 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 async function getStreams(provider, id) {
-  const vpn = localStorage.getItem('veyro:vpn') === 'on';
-  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
-    cache: 'no-store',
-    headers: { 'X-Veyro-Route': vpn ? 'proxy' : 'direct' }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !Array.isArray(data.streams)) {
-    throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
-  }
-  return data.streams.filter(item => {
+  const preferredRoute = localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct';
+  const routes = preferredRoute === 'proxy' ? ['proxy', 'direct'] : ['direct', 'proxy'];
+  let lastError = null;
+
+  for (const route of routes) {
     try {
-      const u = new URL(item.url);
-      const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
-        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
-      const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
-      return u.protocol === 'https:' && hostAllowed && !isAudio;
-    } catch { return false; }
-  });
+      const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
+        cache: 'no-store',
+        headers: route === 'proxy' ? { 'X-Veyro-Route': 'proxy' } : {}
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
+        throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
+      }
+      const streams = data.streams.filter(item => {
+        try {
+          const u = new URL(item.url);
+          const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
+            u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
+          const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
+          return u.protocol === 'https:' && hostAllowed && !isAudio;
+        } catch { return false; }
+      });
+      if (!streams.length) throw new Error(provider + ' не вернул совместимых видеопотоков');
+      return streams.map(item => ({ ...item, veyroRoute: route }));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error(provider + ' недоступен');
 }
 
 let hlsScriptPromise = null;
@@ -223,15 +235,19 @@ export async function mountPlayer(root, id) {
           const qb = Number(String(b.quality).match(/\d+/)?.[0] || 0);
           return qb - qa;
         });
-        const routeParam = localStorage.getItem('veyro:vpn') === 'on' ? '&route=proxy' : '';
-        activeUrls = supported.map(s => ({
-          label: s.quality || 'Авто',
-          url: '/api/stream?url=' + encodeURIComponent(s.url) +
-            (s.instance ? '&instance=' + encodeURIComponent(s.instance) : '') + routeParam,
-          provider,
-          instance: s.instance || '',
-          isHls: /hls|mpegurl/i.test(String(s.container || ''))
-        }));
+        activeUrls = supported.map(s => {
+          const route = s.veyroRoute || (localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct');
+          return {
+            label: s.quality || 'Авто',
+            url: '/api/stream?url=' + encodeURIComponent(s.url) +
+              (s.instance ? '&instance=' + encodeURIComponent(s.instance) : '') +
+              (route === 'proxy' ? '&route=proxy' : ''),
+            provider,
+            instance: s.instance || '',
+            route,
+            isHls: /hls|mpegurl/i.test(String(s.container || ''))
+          };
+        });
         quality.innerHTML = activeUrls.map((s, i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
         quality.disabled = activeUrls.length < 2;
         source.textContent = 'Veyro Gateway · ' + provider;
