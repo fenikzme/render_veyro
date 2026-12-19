@@ -444,15 +444,24 @@ export async function mountPlayer(root, id) {
       const requested = requestedLevel < 0 ? null : hls.levels?.[requestedLevel];
       const requestedLabel = requestedLevel < 0 ? 'Авто' :
         (requested?.height || 'уровень ' + requestedLevel) + 'p';
-      // loadLevel controls which rendition Hls.js fetches next without
-      // flushing the current buffer. nextLevel alone can leave some streams
-      // waiting forever after an ABR/manual transition, especially on mobile.
-      hls.loadLevel = requestedLevel;
-      hls.nextLevel = requestedLevel;
+      // currentLevel is the Hls.js manual-level switch. loadLevel/nextLevel
+      // alone can be overridden by ABR, so the UI may say 2160p while the
+      // adaptive controller silently returns to a lower rendition.
+      // -1 explicitly restores automatic ABR selection.
+      if (requestedLevel < 0) {
+        hls.currentLevel = -1;
+        hls.loadLevel = -1;
+        hls.nextLevel = -1;
+      } else {
+        hls.currentLevel = requestedLevel;
+        hls.loadLevel = requestedLevel;
+        hls.nextLevel = requestedLevel;
+      }
       quality.value = String(requestedLevel);
       diag('Запрошено переключение качества HLS', {
         detail: requestedLabel + ' · current=' + hls.currentLevel +
-          ' · load=' + hls.loadLevel + ' · next=' + hls.nextLevel
+          ' · load=' + hls.loadLevel + ' · next=' + hls.nextLevel +
+          ' · auto=' + hls.autoLevelEnabled
       });
       return;
     }
