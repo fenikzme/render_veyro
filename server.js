@@ -105,6 +105,18 @@ const server = http.createServer(async (req, res) => {
         return send(res, 502, { error: { message: 'Stream redirected to an untrusted host.' } });
       }
       const upstreamType = upstream.headers.get('content-type') || 'application/octet-stream';
+      if (!upstream.ok) {
+        const errorBody = await upstream.clone().text().catch(() => '');
+        // Log only host/path and a short response excerpt; never log signed query strings.
+        console.warn('[stream-relay] upstream rejected media request', {
+          status: upstream.status,
+          host: finalUrl.hostname,
+          path: finalUrl.pathname.slice(0, 180),
+          body: errorBody.replace(/\\s+/g, ' ').slice(0, 180)
+        });
+        res.setHeader('X-Veyro-Upstream-Status', String(upstream.status));
+        res.setHeader('X-Veyro-Upstream-Host', finalUrl.hostname);
+      }
       const isHlsManifest = /mpegurl/i.test(upstreamType) || /\\.m3u8(?:$|\\?)/i.test(finalUrl.pathname);
       if (isHlsManifest && req.method !== 'HEAD') {
         const manifest = await upstream.text();
@@ -124,13 +136,19 @@ const server = http.createServer(async (req, res) => {
               // query parameters and fetches them through the same instance.
               // Forwarding the path unchanged (the old implementation) causes
               // the instance to reject chunk requests with HTTP 403.
-              const rawPath = resolved.pathname.replace(/^\/videoplayback\/?/i, '').replace(/\/$/, '');
+              // Invidious preserves MIME values containing a slash as one path pair.
+              // Convert mime/video/mp2t to mime/video%2Fmp2t before splitting.
+              const rawPath = resolved.pathname
+                .replace(/^\/videoplayback\/?/i, '')
+                .replace(/\/$/, '')
+                .replace(/mime\/([^/]+)\/([^/]+)/g, 'mime/$1%2F$2');
               const parts = rawPath ? rawPath.split('/') : [];
               const params = new URLSearchParams(resolved.search);
               for (let i = 0; i + 1 < parts.length; i += 2) {
-                let key, value;
-                try { key = decodeURIComponent(parts[i]); value = decodeURIComponent(parts[i + 1]); }
-                catch { key = parts[i]; value = parts[i + 1]; }
+                const key = decodeURIComponent(parts[i]);
+                // Keep the encoded slash in MIME values; URLSearchParams will
+                // encode the percent sign once for Invidious' query parser.
+                const value = parts[i + 1].replace(/%2F/ig, '%252F');
                 if (key) params.append(key, value);
               }
               const chunkHost = params.get('hls_chunk_host') || '';
