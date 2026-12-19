@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test:player": "node scripts/test-player.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -12,5 +13,8 @@
   "dependencies": {
     "undici": "^6.21.3",
     "hls.js": "^1.6.13"
+  },
+  "devDependencies": {
+    "playwright": "^1.58.2"
   }
 }
