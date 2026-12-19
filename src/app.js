@@ -6,6 +6,7 @@ import {mountPlayer} from './player.js';
 const $ = s => document.querySelector(s);
 const content = $('#content'), title = $('#pageTitle'), eyebrow = $('#eyebrow'), notice = $('#notice');
 let page = 'home', activeVideo = null, activeChannel = null, searchText = '', nextPage = null;
+let pageVersion = 0, playerCleanup = null;
 let signedInUser = null;
 let playlistsCache = [], subsCache = [], googleLoaded = false;
 let saved = new Set(JSON.parse(localStorage.getItem('veyro:saved') || '[]'));
@@ -17,7 +18,12 @@ function loading() { content.innerHTML = '<div class="loading-state"><span class
 function error(e) { notice.innerHTML = '<div class="error-banner">⚠ ' + esc(e.message || e) + ' <button id="dismissError" aria-label="Закрыть">×</button></div>'; $('#dismissError').onclick = () => notice.innerHTML = ''; }
 function clearNotice() { notice.innerHTML = ''; }
 function setPage(p, heading) {
+  if (page === 'watch' && p !== 'watch') {
+    playerCleanup?.();
+    playerCleanup = null;
+  }
   page = p;
+  pageVersion++;
   document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('selected', b.dataset.page === p));
   $('#regionWrap').hidden = p !== 'home';
   title.textContent = heading || ({home:'Для вас',explore:'Обзор',subscriptions:'Подписки',saved:'Сохранённое',playlists:'Плейлисты',settings:'Настройки',search:'Результаты: ' + searchText,watch:'Просмотр',channel:activeChannel?.title || 'Канал'}[p] || 'Veyro');
@@ -49,14 +55,65 @@ function cards(videos) {
   return '<div class="video-grid">' + videos.map(v => { const candidates = [...(v.thumbnails || [])].sort((a,b)=>(a.width||0)-(b.width||0)).reverse().map(t=>t.url).filter(Boolean); const unique=[...new Set([...candidates, 'https://i.ytimg.com/vi/'+encodeURIComponent(v.id)+'/hqdefault.jpg', 'https://i.ytimg.com/vi/'+encodeURIComponent(v.id)+'/mqdefault.jpg', 'https://i.ytimg.com/vi/'+encodeURIComponent(v.id)+'/default.jpg'])]; return '<article class="video-card"><button class="thumb" data-video="' + esc(v.id) + '" aria-label="Открыть ' + esc(v.title) + '"><img loading="lazy" data-fallbacks="' + esc(JSON.stringify(unique)) + '" data-fallback-index="0" src="' + esc(imageUrl(unique[0] || '')) + '" alt=""><span class="play-hover">▶</span></button><div class="video-info"><button class="avatar" data-channel="' + esc(v.channelId) + '">' + esc((v.channelTitle || 'Y')[0].toUpperCase()) + '</button><div class="video-copy"><button class="video-title" data-video="' + esc(v.id) + '">' + esc(v.title) + '</button><button class="channel-name" data-channel="' + esc(v.channelId) + '">' + esc(v.channelTitle) + '</button><div class="video-meta">' + (v.views ? compact(v.views) + ' просмотров · ' : '') + ago(v.publishedAt) + '</div></div><button class="dots" data-save="' + esc(v.id) + '" title="Сохранить">' + (saved.has(v.id) ? '▣' : '＋') + '</button></div></article>'; }).join('') + '</div>';
 }
 function apiSetupPrompt() { return '<div class="setup-banner"><div class="setup-icon">◉</div><div><b>Подключение YouTube Data API</b><p>Добавьте YOUTUBE_API_KEY в переменные окружения сервиса Render. Veyro не показывает вымышленные карточки.</p></div><button data-page="settings">Настроить →</button></div>'; }
-async function loadHome() { setPage('home'); loading(); try { content.innerHTML = cards(await yt.popular($('#region').value)); } catch (e) { error(e); content.innerHTML = apiSetupPrompt(); } }
-async function doSearch(q, token) { if (!q.trim()) return; searchText = q; setPage('search', 'Результаты: ' + q); loading(); try { const r = await yt.search(q, token); nextPage = r.next; content.innerHTML = cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : ''); } catch (e) { error(e); content.innerHTML = ''; } }
-async function openVideo(id) { history.replaceState({v:id}, '', '/?v=' + encodeURIComponent(id)); setPage('watch'); loading(); try { activeVideo = await yt.video(id); if (!activeVideo) throw new Error('Видео не найдено или недоступно.'); renderWatch(); } catch (e) { error(e); } }
+async function loadHome() {
+  setPage('home');
+  const requestVersion = pageVersion;
+  loading();
+  try {
+    const videos = await yt.popular($('#region').value);
+    if (requestVersion !== pageVersion) return;
+    content.innerHTML = cards(videos);
+  } catch (e) {
+    if (requestVersion !== pageVersion) return;
+    error(e);
+    content.innerHTML = apiSetupPrompt();
+  }
+}
+async function doSearch(q, token) {
+  if (!q.trim()) return;
+  searchText = q;
+  setPage('search', 'Результаты: ' + q);
+  const requestVersion = pageVersion;
+  loading();
+  try {
+    const r = await yt.search(q, token);
+    if (requestVersion !== pageVersion) return;
+    nextPage = r.next;
+    content.innerHTML = cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : '');
+  } catch (e) {
+    if (requestVersion !== pageVersion) return;
+    error(e);
+    content.innerHTML = '';
+  }
+}
+async function openVideo(id) {
+  playerCleanup?.();
+  playerCleanup = null;
+  history.replaceState({v:id}, '', '/?v=' + encodeURIComponent(id));
+  setPage('watch');
+  const requestVersion = pageVersion;
+  loading();
+  try {
+    const video = await yt.video(id);
+    if (requestVersion !== pageVersion) return;
+    if (!video) throw new Error('Видео не найдено или недоступно.');
+    activeVideo = video;
+    renderWatch();
+  } catch (e) {
+    if (requestVersion === pageVersion) error(e);
+  }
+}
 function renderWatch() {
   const v = activeVideo;
   content.innerHTML = '<section class="watch-layout"><div class="watch-main"><div class="player-wrap" id="veyroPlayer"></div><h2 class="watch-title">' + esc(v.title) + '</h2><div class="watch-channel-row"><button class="channel-avatar large" data-channel="' + esc(v.channelId) + '">' + esc((v.channelTitle || 'Y')[0].toUpperCase()) + '</button><div class="watch-channel"><b>' + esc(v.channelTitle) + '</b><span>Канал YouTube</span></div><button class="subscribe-btn" id="subscribeBtn">Подписаться</button></div><div class="watch-actions" aria-label="Действия с видео"><button id="likeBtn" type="button"><span>♡</span> Нравится</button><button id="shareBtn" type="button"><span>↗</span> Поделиться</button><button id="saveBtn" type="button"><span>▱</span> ' + (saved.has(v.id) ? 'Сохранено' : 'Сохранить') + '</button><button id="downloadBtn" type="button"><span>↓</span> Скачать</button><button id="playlistBtn" type="button"><span>☷</span> В плейлист</button></div><div id="playlistChooser"></div><div class="description-box"><b>Описание</b><p>' + compact(v.views) + ' просмотров · ' + ago(v.publishedAt) + '</p><p>' + esc(v.description) + '</p></div></div><aside class="watch-recommendations"><h3>Другие видео</h3><div id="watchRecommendations" class="recommendation-list"><div class="loading-state">Подбираем видео…</div></div></aside></section>';
-  mountPlayer($('#veyroPlayer'), v.id).catch(e => error(e));
+  const renderVersion = pageVersion;
+  const playerRoot = $('#veyroPlayer');
+  mountPlayer(playerRoot, v.id).then(cleanup => {
+    if (page === 'watch' && renderVersion === pageVersion && playerRoot.isConnected) playerCleanup = cleanup;
+    else cleanup();
+  }).catch(e => { if (page === 'watch' && renderVersion === pageVersion) error(e); });
   yt.popular($('#region').value).then(items => {
+    if (page !== 'watch' || renderVersion !== pageVersion) return;
     const target = $('#watchRecommendations');
     if (!target) return;
     const recommendations = items.filter(item => item.id !== v.id).slice(0, 12);
@@ -64,7 +121,11 @@ function renderWatch() {
       const thumb = 'https://i.ytimg.com/vi/' + encodeURIComponent(item.id) + '/mqdefault.jpg';
       return '<button class="recommendation-card" data-video="' + esc(item.id) + '"><img loading="lazy" src="' + esc(imageUrl(thumb)) + '" alt=""><span><b>' + esc(item.title) + '</b><small>' + esc(item.channelTitle || 'YouTube') + (item.views ? ' · ' + compact(item.views) + ' просмотров' : '') + '</small></span></button>';
     }).join('') : '<p class="recommendation-empty">Пока нет рекомендаций.</p>';
-  }).catch(() => { const target = $('#watchRecommendations'); if (target) target.innerHTML = '<p class="recommendation-empty">Не удалось загрузить рекомендации.</p>'; });
+  }).catch(() => {
+    if (page !== 'watch' || renderVersion !== pageVersion) return;
+    const target = $('#watchRecommendations');
+    if (target) target.innerHTML = '<p class="recommendation-empty">Не удалось загрузить рекомендации.</p>';
+  });
   $('#subscribeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { if (!await authorizeYouTube(true)) return; await yt.subscribe(v.channelId); toast('Подписка оформлена через YouTube.'); } catch (e) { toast(e.message); } };
   $('#likeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { if (!await authorizeYouTube(true)) return; await yt.like(v.id); toast('Оценка отправлена в YouTube.'); } catch (e) { toast(e.message); } };
   $('#shareBtn').onclick = async () => { const link = location.origin + '/?v=' + encodeURIComponent(v.id); try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована.'); } catch { window.prompt('Ссылка на YouTube', link); } };
@@ -74,10 +135,87 @@ function renderWatch() {
 }
 function toggleSaved(id) { if (saved.has(id)) saved.delete(id); else saved.add(id); localStorage.setItem('veyro:saved', JSON.stringify([...saved])); if (activeVideo?.id === id && $('#saveBtn')) $('#saveBtn').innerHTML = '<span>▱</span> ' + (saved.has(id) ? 'Сохранено' : 'Сохранить'); toast(saved.has(id) ? 'Сохранено в Veyro' : 'Удалено из сохранённого'); }
 async function renderPlaylistChooser() { const el = $('#playlistChooser'); if (!yt.isSignedIn()) { el.innerHTML = '<div class="inline-panel">Войдите через Google, чтобы добавлять видео в плейлисты YouTube.</div>'; return; } el.innerHTML = '<div class="inline-panel">Запрашиваем доступ к плейлистам…</div>'; try { if (!await authorizeYouTube(false)) return; playlistsCache = await yt.playlists(); el.innerHTML = '<div class="inline-panel"><b>Добавить в плейлист YouTube</b>' + (playlistsCache.map(p => '<button data-add-playlist="' + esc(p.id) + '">' + esc(p.title) + ' <span>Добавить</span></button>').join('') || '<p>Плейлисты не найдены.</p>') + '</div>'; } catch (e) { el.textContent = e.message; } }
-async function openChannel(id) { if (!id) return; setPage('channel'); loading(); try { activeChannel = await yt.channel(id); if (!activeChannel) throw new Error('Канал не найден.'); const videos = activeChannel.uploads ? await yt.uploads(activeChannel.uploads) : []; title.textContent = activeChannel.title; content.innerHTML = '<div class="channel-banner"></div><div class="channel-header"><div class="channel-avatar xl">' + esc(activeChannel.title[0] || 'Y') + '</div><div><h2>' + esc(activeChannel.title) + '</h2><p>' + esc(activeChannel.customUrl || 'Канал YouTube') + ' · ' + compact(activeChannel.statistics?.subscriberCount) + ' подписчиков</p></div><button class="subscribe-btn" id="channelSubscribe">Подписаться</button></div><p class="channel-description">' + esc(activeChannel.description) + '</p><div class="section-label">Видео канала</div>' + cards(videos); $('#channelSubscribe').onclick = async () => { if (!yt.isSignedIn()) return login(); try { if (!await authorizeYouTube(true)) return; await yt.subscribe(id); toast('Подписка оформлена.'); } catch (e) { toast(e.message); } }; } catch (e) { error(e); } }
-async function loadSaved() { setPage('saved'); loading(); try { const rows = await Promise.all([...saved].map(id => yt.video(id))); content.innerHTML = cards(rows.filter(Boolean)); } catch (e) { error(e); } }
-async function loadSubscriptions() { setPage('subscriptions'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">♙</div><h3>Ваши подписки на YouTube</h3><p>Подключите Google-аккаунт, чтобы увидеть свои каналы.</p><button class="login-btn" id="connectBtn">Подключить аккаунт</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { if (!await authorizeYouTube(false)) return; subsCache = await yt.subscriptions(); const lists = await Promise.all(subsCache.slice(0,8).map(async c => { const d = await yt.channel(c.id); return d?.uploads ? yt.uploads(d.uploads) : []; })); content.innerHTML = cards(lists.flat().slice(0,24)); } catch (e) { error(e); } }
-async function loadPlaylists() { setPage('playlists'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">☷</div><h3>Плейлисты YouTube</h3><p>Войдите, чтобы просматривать свои плейлисты.</p><button class="login-btn" id="connectBtn">Войти через Google</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { if (!await authorizeYouTube(false)) return; playlistsCache = await yt.playlists(); content.innerHTML = '<div class="playlist-list">' + playlistsCache.map(p => '<div class="playlist-row"><img src="' + esc(imageUrl(p.thumbnails?.at(-1)?.url || '')) + '" alt=""><span><b>' + esc(p.title) + '</b><small>Плейлист YouTube</small></span></div>').join('') + '</div>'; } catch (e) { error(e); } }
+async function openChannel(id) {
+  if (!id) return;
+  setPage('channel');
+  const requestVersion = pageVersion;
+  loading();
+  try {
+    const channel = await yt.channel(id);
+    if (requestVersion !== pageVersion) return;
+    if (!channel) throw new Error('Канал не найден.');
+    const videos = channel.uploads ? await yt.uploads(channel.uploads) : [];
+    if (requestVersion !== pageVersion) return;
+    activeChannel = channel;
+    title.textContent = channel.title;
+    content.innerHTML = '<div class="channel-banner"></div><div class="channel-header"><div class="channel-avatar xl">' + esc(channel.title[0] || 'Y') + '</div><div><h2>' + esc(channel.title) + '</h2><p>' + esc(channel.customUrl || 'Канал YouTube') + ' · ' + compact(channel.statistics?.subscriberCount) + ' подписчиков</p></div><button class="subscribe-btn" id="channelSubscribe">Подписаться</button></div><p class="channel-description">' + esc(channel.description) + '</p><div class="section-label">Видео канала</div>' + cards(videos);
+    $('#channelSubscribe').onclick = async () => {
+      if (!yt.isSignedIn()) return login();
+      try {
+        if (!await authorizeYouTube(true)) return;
+        await yt.subscribe(id);
+        toast('Подписка оформлена.');
+      } catch (e) { toast(e.message); }
+    };
+  } catch (e) {
+    if (requestVersion === pageVersion) error(e);
+  }
+}
+async function loadSaved() {
+  setPage('saved');
+  const requestVersion = pageVersion;
+  loading();
+  try {
+    const rows = await Promise.all([...saved].map(id => yt.video(id)));
+    if (requestVersion !== pageVersion) return;
+    content.innerHTML = cards(rows.filter(Boolean));
+  } catch (e) {
+    if (requestVersion === pageVersion) error(e);
+  }
+}
+async function loadSubscriptions() {
+  setPage('subscriptions');
+  const requestVersion = pageVersion;
+  if (!yt.isSignedIn()) {
+    content.innerHTML = '<div class="empty-state"><div class="empty-icon">♙</div><h3>Ваши подписки на YouTube</h3><p>Подключите Google-аккаунт, чтобы увидеть свои каналы.</p><button class="login-btn" id="connectBtn">Подключить аккаунт</button></div>';
+    $('#connectBtn').onclick = login;
+    return;
+  }
+  loading();
+  try {
+    if (!await authorizeYouTube(false) || requestVersion !== pageVersion) return;
+    const subscriptions = await yt.subscriptions();
+    if (requestVersion !== pageVersion) return;
+    subsCache = subscriptions;
+    const lists = await Promise.all(subsCache.slice(0,8).map(async channel => {
+      const detail = await yt.channel(channel.id);
+      return detail?.uploads ? yt.uploads(detail.uploads) : [];
+    }));
+    if (requestVersion !== pageVersion) return;
+    content.innerHTML = cards(lists.flat().slice(0,24));
+  } catch (e) {
+    if (requestVersion === pageVersion) error(e);
+  }
+}
+async function loadPlaylists() {
+  setPage('playlists');
+  const requestVersion = pageVersion;
+  if (!yt.isSignedIn()) {
+    content.innerHTML = '<div class="empty-state"><div class="empty-icon">☷</div><h3>Плейлисты YouTube</h3><p>Войдите, чтобы просматривать свои плейлисты.</p><button class="login-btn" id="connectBtn">Войти через Google</button></div>';
+    $('#connectBtn').onclick = login;
+    return;
+  }
+  loading();
+  try {
+    if (!await authorizeYouTube(false) || requestVersion !== pageVersion) return;
+    const playlists = await yt.playlists();
+    if (requestVersion !== pageVersion) return;
+    playlistsCache = playlists;
+    content.innerHTML = '<div class="playlist-list">' + playlistsCache.map(p => '<div class="playlist-row"><img src="' + esc(imageUrl(p.thumbnails?.at(-1)?.url || '')) + '" alt=""><span><b>' + esc(p.title) + '</b><small>Плейлист YouTube</small></span></div>').join('') + '</div>';
+  } catch (e) {
+    if (requestVersion === pageVersion) error(e);
+  }
+}
 async function settings() {
   setPage('settings');
   const route = routingStatus(), dl = downloadStatus(), c = yt.config();
@@ -284,7 +422,19 @@ document.addEventListener('click', async e => {
   if (b.dataset.save) { toggleSaved(b.dataset.save); return; }
   if (b.dataset.topic) { $('#searchInput').value = b.dataset.topic; doSearch(b.dataset.topic); return; }
   if (b.dataset.addPlaylist) { try { if (!await authorizeYouTube(true)) return; await yt.addToPlaylist(b.dataset.addPlaylist, activeVideo.id); toast('Видео добавлено в плейлист.'); $('#playlistChooser').innerHTML = ''; } catch (e) { toast(e.message); } return; }
-  if (b.id === 'loadMore' && nextPage) { const old = content.querySelector('.video-grid')?.outerHTML || ''; try { const r = await yt.search(searchText,nextPage); nextPage = r.next; content.innerHTML = old + cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : ''); } catch (e) { error(e); } }
+  if (b.id === 'loadMore' && nextPage) {
+    const requestVersion = pageVersion;
+    const old = content.querySelector('.video-grid')?.outerHTML || '';
+    b.disabled = true;
+    try {
+      const r = await yt.search(searchText,nextPage);
+      if (requestVersion !== pageVersion || page !== 'search') return;
+      nextPage = r.next;
+      content.innerHTML = old + cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : '');
+    } catch (e) {
+      if (requestVersion === pageVersion) error(e);
+    }
+  }
 });
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch($('#searchInput').value); });
 $('#region').addEventListener('change', loadHome);
