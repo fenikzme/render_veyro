@@ -277,12 +277,30 @@ export async function mountPlayer(root, id) {
           const renderQualityOptions = () => {
             if (!hls || destroyed) return;
             const levels = hls.levels || [];
-            quality.innerHTML = '<option value="-1">Авто</option>' + levels.map((level, index) => {
+            // HLS manifests often expose several encodes for the same
+            // resolution. Show one stable choice per height, preferring the
+            // highest-bitrate rendition, while keeping its real HLS level id.
+            const byHeight = new Map();
+            levels.forEach((level, index) => {
+              const key = level.height ? 'height:' + level.height : 'level:' + index;
+              const previous = byHeight.get(key);
+              if (!previous || Number(level.bitrate || 0) > Number(previous.level.bitrate || 0)) {
+                byHeight.set(key, { level, index });
+              }
+            });
+            const choices = [...byHeight.values()].sort((a, b) =>
+              Number(a.level.height || 0) - Number(b.level.height || 0) ||
+              Number(a.level.bitrate || 0) - Number(b.level.bitrate || 0)
+            );
+            quality.innerHTML = '<option value="-1">Авто</option>' + choices.map(({ level, index }) => {
               const height = level.height ? level.height + 'p' : (level.name || 'Уровень ' + (index + 1));
               const bitrate = level.bitrate ? ' · ' + Math.round(level.bitrate / 1000) + ' кбит/с' : '';
               return '<option value="' + index + '">' + esc(height + bitrate) + '</option>';
             }).join('');
-            quality.disabled = levels.length === 0;
+            quality.disabled = choices.length === 0;
+            diag('Список качества обновлён', {
+              detail: choices.length + ' вариантов из ' + levels.length + ' HLS-уровней'
+            });
             // Keep the user's Auto/manual choice stable. currentLevel is the
             // rendition currently in the buffer, not the selected UI mode.
             quality.value = String(selectedHlsQuality);
