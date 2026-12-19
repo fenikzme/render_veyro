@@ -131,8 +131,13 @@ export async function mountPlayer(root, id) {
     volumeButton.textContent = video.muted ? '🔇' : video.volume < .5 ? '🔉' : '🔊';
   }
 
+  function clearHls() {
+    if (hls) { hls.destroy(); hls = null; }
+  }
+
   async function load() {
     if (destroyed) return;
+    clearHls();
     video.hidden = false;
     quality.hidden = false;
     retry.hidden = true;
@@ -296,6 +301,7 @@ export async function mountPlayer(root, id) {
   return () => {
     destroyed = true;
     clearTimeout(hideControlsTimer);
+    clearHls();
     video.pause();
     video.removeAttribute('src');
     video.load();
