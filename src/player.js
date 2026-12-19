@@ -328,7 +328,7 @@ export async function mountPlayer(root, id) {
               // expired or is bound to another egress. Try the next instance
               // stream automatically before showing a terminal error.
               const nextIndex = activeUrls.findIndex((candidate, index) => index > activeIndex && candidate.isHls);
-              if (Number(statusCode) === 403 && nextIndex >= 0) {
+              if ((Number(statusCode) === 403 || Number(statusCode) === 408 || Number(statusCode) === 429 || Number(statusCode) >= 500 || data?.type === HlsCtor.ErrorTypes.NETWORK_ERROR) && nextIndex >= 0) {
                 activeIndex = nextIndex;
                 clearHls();
                 hlsQualityMode = false;
@@ -338,7 +338,7 @@ export async function mountPlayer(root, id) {
                 fallback.on(HlsCtor.Events.ERROR, (_retryEvent, retryData) => {
                   if (retryData?.fatal && !destroyed && hls === fallback) {
                     const retryStatus = retryData?.response?.code || retryData?.networkDetails?.status;
-                    if (Number(retryStatus) === 403) {
+                    if (Number(retryStatus) === 403 || Number(retryStatus) === 408 || Number(retryStatus) === 429 || Number(retryStatus) >= 500 || retryData?.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
                       // Advance to another independent instance URL if available.
                       const following = activeUrls.findIndex((candidate, index) => index > activeIndex && candidate.isHls);
                       if (following >= 0) {
@@ -346,6 +346,13 @@ export async function mountPlayer(root, id) {
                         clearHls();
                         const nextHls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
                         hls = nextHls;
+                        nextHls.on(HlsCtor.Events.ERROR, (_nextEvent, nextData) => {
+                          if (nextData?.fatal && !destroyed && hls === nextHls) {
+                            const nextStatus = nextData?.response?.code || nextData?.networkDetails?.status;
+                            setOverlay('Не удалось подключить резервный поток',
+                              (nextData?.details || 'Ошибка HLS') + (nextStatus ? ' · HTTP ' + nextStatus : ''), true);
+                          }
+                        });
                         nextHls.loadSource(activeUrls[following].url);
                         nextHls.attachMedia(video);
                         source.textContent = 'Резервный источник · ' + (activeUrls[following].instance || provider);
