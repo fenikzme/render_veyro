@@ -475,8 +475,9 @@ export async function mountPlayer(root, id) {
           // Do not block the player with a fatal overlay: the stream can still
           // recover after a long upstream delay.
           overlay.hidden = true;
-          retry.hidden = true;
-          source.textContent = 'Ожидаем первый кадр… нажмите ▶, когда видео будет готово';
+          retry.hidden = false;
+          retry.textContent = 'Повторить подключение';
+          source.textContent = 'Источник пока не отдал первый кадр. Можно повторить подключение.';
           shell.classList.add('controls-visible');
           updatePlayState();
           startupTimer = null;
