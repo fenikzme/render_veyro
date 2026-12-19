@@ -188,8 +188,13 @@ export async function mountPlayer(root, id) {
           hls.on(HlsCtor.Events.ERROR, (_event, data) => {
             if (data?.fatal && !destroyed) {
               source.textContent = 'Ошибка HLS-потока';
+              const detail = [
+                data?.details,
+                data?.response?.code ? 'HTTP ' + data.response.code : '',
+                data?.reason
+              ].filter(Boolean).join(' · ');
               setOverlay('Не удалось воспроизвести HLS-поток',
-                'Источник найден, но передача сегментов завершилась ошибкой. Попробуйте повторить подключение.', true);
+                detail || 'Источник найден, но передача сегментов завершилась ошибкой. Попробуйте повторить подключение.', true);
             }
           });
           hls.loadSource(selected.url);
