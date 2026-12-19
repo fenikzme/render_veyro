@@ -188,9 +188,13 @@ export async function mountPlayer(root, id) {
           hls.on(HlsCtor.Events.ERROR, (_event, data) => {
             if (data?.fatal && !destroyed) {
               source.textContent = 'Ошибка HLS-потока';
+              let failedHost = '';
+              try { failedHost = data?.url ? new URL(data.url).hostname : ''; } catch {}
+              const statusCode = data?.response?.code || data?.networkDetails?.status;
               const detail = [
                 data?.details,
-                data?.response?.code ? 'HTTP ' + data.response.code : '',
+                statusCode ? 'HTTP ' + statusCode : '',
+                failedHost ? 'host ' + failedHost : '',
                 data?.reason
               ].filter(Boolean).join(' · ');
               setOverlay('Не удалось воспроизвести HLS-поток',
