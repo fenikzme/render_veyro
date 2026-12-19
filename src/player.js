@@ -513,19 +513,19 @@ export async function mountPlayer(root, id) {
   quality.addEventListener('change', () => {
     if (hlsQualityMode && hls) {
       const requestedLevel = Number(quality.value);
-      // Use loadLevel as the single source of truth for manual selection.
-      // currentLevel/nextLevel force an immediate switch and flush buffered
-      // media; doing that alongside loadLevel can interrupt playback on slow
-      // proxied HLS streams. loadLevel applies the chosen rendition at the
-      // next fragment boundary without discarding already buffered media.
+      // nextLevel asks hls.js to switch at the next safe fragment boundary.
+      // Unlike currentLevel it does not immediately flush the whole buffer;
+      // unlike loadLevel it can abort a stalled in-flight fragment and request
+      // the selected rendition, which matters when the current quality is stuck.
       selectedHlsQuality = requestedLevel;
       const requested = requestedLevel < 0 ? null : hls.levels?.[requestedLevel];
       const requestedLabel = requestedLevel < 0 ? 'Авто' :
         (requested?.height || 'уровень ' + requestedLevel) + 'p';
-      hls.loadLevel = requestedLevel;
+      hls.nextLevel = requestedLevel;
       quality.value = String(requestedLevel);
       diag('Запрошено переключение качества HLS', {
-        detail: requestedLabel + ' · load=' + hls.loadLevel +
+        detail: requestedLabel + ' · next=' + hls.nextLevel +
+          ' · load=' + hls.loadLevel +
           ' · current=' + hls.currentLevel +
           ' · auto=' + hls.autoLevelEnabled
       });
