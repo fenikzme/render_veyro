@@ -50,6 +50,7 @@ export async function mountPlayer(root, id) {
   let destroyed = false;
   let activeUrls = [];
   let hls = null;
+  let hlsQualityMode = false;
   let hideControlsTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
@@ -69,7 +70,8 @@ export async function mountPlayer(root, id) {
           <span class="vp-time">0:00 / 0:00</span>
           <span class="vp-spacer"></span>
           <button class="vp-speed" type="button" title="Скорость">1×</button>
-          <select class="vp-quality" aria-label="Качество" disabled><option>Авто</option></select>
+          <select class="vp-quality" aria-label="Качество видео" disabled><option value="-1">Авто</option></select>
+          <select class="vp-audio" aria-label="Аудиодорожка" disabled><option value="-1">Звук</option></select>
           <button class="vp-volume" type="button" aria-label="Звук">🔊</button>
           <input class="vp-volume-range" type="range" min="0" max="1" value="1" step="0.05" aria-label="Громкость">
           <button class="vp-pip" type="button" title="Картинка в картинке">▣</button>
@@ -88,6 +90,7 @@ export async function mountPlayer(root, id) {
   const play = root.querySelector('.vp-play');
   const centerPlay = root.querySelector('.veyro-center-play button');
   const quality = root.querySelector('.vp-quality');
+  const audioSelect = root.querySelector('.vp-audio');
   const volume = root.querySelector('.vp-volume-range');
   const volumeButton = root.querySelector('.vp-volume');
   const speed = root.querySelector('.vp-speed');
@@ -149,7 +152,10 @@ export async function mountPlayer(root, id) {
     video.removeAttribute('src');
     video.load();
     quality.disabled = true;
-    quality.innerHTML = '<option>Авто</option>';
+    quality.innerHTML = '<option value="-1">Авто</option>';
+    audioSelect.disabled = true;
+    audioSelect.innerHTML = '<option value="-1">Звук недоступен</option>';
+    hlsQualityMode = false;
     source.textContent = 'Поиск источника';
     const failures = [];
 
@@ -197,8 +203,43 @@ export async function mountPlayer(root, id) {
               source.textContent = 'Veyro Gateway · ' + provider + ' · Русская аудиодорожка';
             }
           };
-          hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, preferRussianAudio);
-          hls.on(HlsCtor.Events.MANIFEST_PARSED, preferRussianAudio);
+          hlsQualityMode = true;
+          const renderQualityOptions = () => {
+            if (!hls || destroyed) return;
+            const levels = hls.levels || [];
+            quality.innerHTML = '<option value="-1">Авто</option>' + levels.map((level, index) => {
+              const height = level.height ? level.height + 'p' : (level.name || 'Уровень ' + (index + 1));
+              const bitrate = level.bitrate ? ' · ' + Math.round(level.bitrate / 1000) + ' кбит/с' : '';
+              return '<option value="' + index + '">' + esc(height + bitrate) + '</option>';
+            }).join('');
+            quality.disabled = levels.length === 0;
+            quality.value = String(hls.currentLevel);
+          };
+          const renderAudioOptions = () => {
+            if (!hls || destroyed) return;
+            const tracks = hls.audioTracks || [];
+            audioSelect.innerHTML = tracks.map((track, index) => {
+              const lang = String(track.lang || track.language || '').toLowerCase();
+              const name = String(track.name || track.label || '').trim();
+              const languageName = /^ru/.test(lang) ? 'Русский' : /^en/.test(lang) ? 'English' : lang ? lang.toUpperCase() : '';
+              const label = name || languageName || ('Дорожка ' + (index + 1));
+              return '<option value="' + index + '">' + esc(label) + '</option>';
+            }).join('') || '<option value="-1">Одна дорожка</option>';
+            audioSelect.disabled = tracks.length < 2;
+            if (tracks.length) {
+              const russianIndex = tracks.findIndex(track => /^(ru|rus)(-|$)/i.test(String(track.lang || track.language || '')) || /russian|русск/i.test(String(track.name || track.label || '')));
+              const preferred = russianIndex >= 0 ? russianIndex : Math.max(0, hls.audioTrack);
+              hls.audioTrack = preferred;
+              audioSelect.value = String(preferred);
+            }
+          };
+          hls.on(HlsCtor.Events.LEVELS_UPDATED, renderQualityOptions);
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, renderQualityOptions);
+          hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, () => { renderAudioOptions(); preferRussianAudio(); });
+          hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, () => {
+            if (hls && hls.audioTrack >= 0) audioSelect.value = String(hls.audioTrack);
+          });
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => { renderAudioOptions(); preferRussianAudio(); });
           hls.on(HlsCtor.Events.ERROR, (_event, data) => {
             if (data?.fatal && !destroyed) {
               source.textContent = 'Ошибка HLS-потока';
@@ -260,11 +301,18 @@ export async function mountPlayer(root, id) {
     }
   });
   quality.addEventListener('change', () => {
+    if (hlsQualityMode && hls) {
+      hls.currentLevel = Number(quality.value);
+      return;
+    }
     const selected = activeUrls[Number(quality.value)];
     if (!selected) return;
     const position = video.currentTime || 0;
     const wasPlaying = !video.paused;
     clearHls();
+    hlsQualityMode = false;
+    audioSelect.disabled = true;
+    audioSelect.innerHTML = '<option value="-1">Звук недоступен</option>';
     if (selected.isHls && window.Hls?.isSupported()) {
       hls = new window.Hls({ enableWorker: true, backBufferLength: 30 });
       const preferRussianAudio = () => {
@@ -292,6 +340,13 @@ export async function mountPlayer(root, id) {
         if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
         if (wasPlaying) video.play().catch(() => {});
       });
+    }
+  });
+  audioSelect.addEventListener('change', () => {
+    if (!hls || !hlsQualityMode) return;
+    const track = Number(audioSelect.value);
+    if (Number.isInteger(track) && track >= 0 && track < (hls.audioTracks || []).length) {
+      hls.audioTrack = track;
     }
   });
   volume.addEventListener('input', () => setVolume(volume.value));
