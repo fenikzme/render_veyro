@@ -154,7 +154,7 @@ export async function mountPlayer(root, id) {
     quality.disabled = true;
     quality.innerHTML = '<option value="-1">Авто</option>';
     audioSelect.disabled = true;
-    audioSelect.innerHTML = '<option value="-1">Звук недоступен</option>';
+    audioSelect.innerHTML = '<option value="-1">Аудио встроено</option>';
     hlsQualityMode = false;
     source.textContent = 'Поиск источника';
     const failures = [];
@@ -169,7 +169,12 @@ export async function mountPlayer(root, id) {
         }
         const supported = streams.filter(s => {
           const type = String(s.container || '').toLowerCase();
-          if (/hls|mpegurl/.test(type)) return Boolean(HlsCtor?.isSupported() || video.canPlayType('application/vnd.apple.mpegurl'));
+          const label = String(s.quality || '');
+          const isHls = /hls|mpegurl/.test(type);
+          // Keep actual video resolutions and HLS sources only. Providers may
+          // mix in LBRY/download entries which are not selectable qualities.
+          if (!isHls && !/\b\d{3,4}p\b/i.test(label)) return false;
+          if (isHls) return Boolean(HlsCtor?.isSupported() || video.canPlayType('application/vnd.apple.mpegurl'));
           return true;
         });
         if (!supported.length) throw new Error('Источник не предоставил совместимый видеопоток');
@@ -312,7 +317,7 @@ export async function mountPlayer(root, id) {
     clearHls();
     hlsQualityMode = false;
     audioSelect.disabled = true;
-    audioSelect.innerHTML = '<option value="-1">Звук недоступен</option>';
+    audioSelect.innerHTML = '<option value="-1">Аудио встроено</option>';
     if (selected.isHls && window.Hls?.isSupported()) {
       hls = new window.Hls({ enableWorker: true, backBufferLength: 30 });
       const preferRussianAudio = () => {
