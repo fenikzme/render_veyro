@@ -2,35 +2,28 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 
 async function getStreams(provider, id) {
   const preferredRoute = localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct';
-  const routes = preferredRoute === 'proxy' ? ['proxy', 'direct'] : ['direct', 'proxy'];
-  let lastError = null;
-
-  for (const route of routes) {
-    try {
-      const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
-        cache: 'no-store',
-        headers: route === 'proxy' ? { 'X-Veyro-Route': 'proxy' } : {}
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
-        throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
-      }
-      const streams = data.streams.filter(item => {
-        try {
-          const u = new URL(item.url);
-          const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
-            u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
-          const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
-          return u.protocol === 'https:' && hostAllowed && !isAudio;
-        } catch { return false; }
-      });
-      if (!streams.length) throw new Error(provider + ' не вернул совместимых видеопотоков');
-      return streams.map(item => ({ ...item, veyroRoute: route }));
-    } catch (error) {
-      lastError = error;
-    }
+  // The server pins media requests to its configured egress so the HLS
+  // manifest and its signed segments use the same IP. Retrying the identical
+  // request with the opposite header only repeated the same slow API lookup.
+  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
+    cache: 'no-store',
+    headers: preferredRoute === 'proxy' ? { 'X-Veyro-Route': 'proxy' } : {}
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
+    throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
   }
-  throw lastError || new Error(provider + ' недоступен');
+  const streams = data.streams.filter(item => {
+    try {
+      const u = new URL(item.url);
+      const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
+        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
+      const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
+      return u.protocol === 'https:' && hostAllowed && !isAudio;
+    } catch { return false; }
+  });
+  if (!streams.length) throw new Error(provider + ' не вернул совместимых видеопотоков');
+  return streams.map(item => ({ ...item, veyroRoute: preferredRoute }));
 }
 
 let hlsScriptPromise = null;
