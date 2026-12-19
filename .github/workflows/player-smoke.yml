@@ -36,7 +36,7 @@ jobs:
         run: npm run test:player
         env:
           VEYRO_BASE_URL: https://veyro-pk4d.onrender.com
-          VEYRO_TEST_VIDEO_ID: h6PrQRL47nM
+          VEYRO_TEST_VIDEO_ID: aqz-KE-bpKQ
           VEYRO_TEST_TIMEOUT_MS: 120000
       - name: Upload playback diagnostics
         if: always()
