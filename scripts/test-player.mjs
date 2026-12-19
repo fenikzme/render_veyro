@@ -43,6 +43,17 @@ try {
     report.streamResponses.push(item);
   });
 
+  const moduleResponse = await fetch(baseUrl + '/src/player.js', { signal: AbortSignal.timeout(15000) });
+  const moduleType = moduleResponse.headers.get('content-type') || '';
+  const moduleSource = await moduleResponse.text();
+  check('player-module-load', moduleResponse.ok && /javascript/i.test(moduleType),
+    'HTTP ' + moduleResponse.status + ' · ' + moduleType);
+  check('player-module-export', moduleSource.includes('export async function mountPlayer'),
+    'mountPlayer export present=' + moduleSource.includes('export async function mountPlayer'));
+  if (!moduleResponse.ok || !/javascript/i.test(moduleType) || !moduleSource.includes('export async function mountPlayer')) {
+    throw new Error('Player module did not load as JavaScript.');
+  }
+
   const nav = await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded', timeout: 30000 });
   check('homepage-load', Boolean(nav && nav.ok()), 'HTTP ' + (nav?.status() ?? 'no response'));
   if (!nav?.ok()) throw new Error('Homepage did not load.');
