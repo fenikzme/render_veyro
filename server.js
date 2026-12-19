@@ -289,31 +289,35 @@ const server = http.createServer(async (req, res) => {
         } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       }
       const bases = [...new Set(instances.map(safeHttps).filter(Boolean).map(u => u.origin))].slice(0, 7);
-      // Collect streams from several healthy instances instead of trusting the
-      // first API response. Signed HLS URLs can be rejected at segment time (403),
-      // so the player needs alternative instance URLs ready for automatic fallback.
+      // Query instances concurrently. The old sequential loop could spend
+      // 10 seconds on every dead instance before reaching the one healthy host;
+      // Render then returned 502 even though a usable instance existed.
+      // Keep each request bounded and collect every successful fallback.
       const collected = [];
-      for (const base of bases) {
-        try {
-          const data = provider === 'invidious'
-            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
-            : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
-          const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
-          const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
-            provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
-            container: s.container || s.format || s.type || s.mimeType || 'video',
-            instance: base
-          }));
-          if (provider === 'invidious' && !streams.length && safeHttps(data.hlsUrl)) {
-            streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS', instance: base });
-          }
-          if (streams.length) collected.push(...streams);
-          else {
-            lastError = base + ': API returned no supported video streams for this video ID.';
-            failures.push(lastError);
-          }
-        } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); failures.push(lastError); }
-      }
+      const results = await Promise.allSettled(bases.map(async base => {
+        const data = provider === 'invidious'
+          ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 16000)
+          : await getJson(base + '/streams/' + encodeURIComponent(id), 16000);
+        const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
+        const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
+          provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
+          container: s.container || s.format || s.type || s.mimeType || 'video',
+          instance: base
+        }));
+        if (provider === 'invidious' && !streams.length && safeHttps(data.hlsUrl)) {
+          streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS', instance: base });
+        }
+        if (!streams.length) throw new Error('API returned no supported video streams for this video ID.');
+        return streams;
+      }));
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') collected.push(...result.value);
+        else {
+          const failure = bases[index] + ': ' + (result.reason?.message || 'request failed');
+          failures.push(failure);
+          lastError = failure;
+        }
+      });
       if (collected.length) {
         const unique = [...new Map(collected.map(stream => [stream.url, stream])).values()];
         return send(res, 200, { provider, streams: unique, instancesChecked: bases.length, instancesWithStreams: new Set(unique.map(s => s.instance)).size });
