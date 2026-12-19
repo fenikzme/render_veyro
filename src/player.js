@@ -192,6 +192,7 @@ export async function mountPlayer(root, id) {
           label: s.quality || 'Авто',
           url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam,
           provider,
+          instance: s.instance || '',
           isHls: /hls|mpegurl/i.test(String(s.container || ''))
         }));
         quality.innerHTML = activeUrls.map((s, i) => '<option value="' + i + '">' + esc(s.label) + '</option>').join('');
