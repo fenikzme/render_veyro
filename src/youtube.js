@@ -1,11 +1,20 @@
 const BASE = '/api/youtube';
+export const YOUTUBE_READ_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+export const YOUTUBE_WRITE_SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl';
 let token = null;
+let tokenScopes = new Set();
 let identityToken = null;
 export const config = () => ({ clientId: localStorage.getItem('veyro:clientId') || '' });
-export const setToken = value => { token = value || null; };
+export const setToken = (value, scopes = '') => {
+  token = value || null;
+  tokenScopes = new Set(token ? String(scopes || '').split(/\\s+/).filter(Boolean) : []);
+};
 export const setIdentityToken = value => { identityToken = value || null; };
 export const isSignedIn = () => Boolean(identityToken || token);
-export const hasYouTubeAccess = () => Boolean(token);
+export const hasYouTubeAccess = (write = false) => Boolean(token && (
+  write ? tokenScopes.has(YOUTUBE_WRITE_SCOPE) :
+    (tokenScopes.has(YOUTUBE_READ_SCOPE) || tokenScopes.has(YOUTUBE_WRITE_SCOPE))
+));
 export const getAccessToken = () => token || identityToken;
 export const getYouTubeAccessToken = () => token;
 export const getIdentityAccessToken = () => identityToken;
