@@ -70,7 +70,7 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
-      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com';
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com');
       if (target.protocol !== 'https:' || !allowedHost(target.hostname)) return send(res, 403, { error: { message: 'Stream host is not allowed.' } });
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
@@ -82,8 +82,36 @@ const server = http.createServer(async (req, res) => {
         await upstream.body?.cancel();
         return send(res, 502, { error: { message: 'Stream redirected to an untrusted host.' } });
       }
+      const upstreamType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const isHlsManifest = /mpegurl/i.test(upstreamType) || /\\.m3u8(?:$|\\?)/i.test(finalUrl.pathname);
+      if (isHlsManifest && req.method !== 'HEAD') {
+        const manifest = await upstream.text();
+        const routeSuffix = wantsProxy(req, url) ? '&route=proxy' : '';
+        const relay = value => {
+          try {
+            const resolved = new URL(value, finalUrl);
+            if (resolved.protocol !== 'https:' || !allowedHost(resolved.hostname)) return value;
+            return '/api/stream?url=' + encodeURIComponent(resolved.href) + routeSuffix;
+          } catch { return value; }
+        };
+        const rewritten = manifest
+          .replace(/URI="([^"]+)"/g, (match, value) => 'URI="' + relay(value) + '"')
+          .split(/\\r?\\n/)
+          .map(line => {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) return line;
+            return relay(trimmed);
+          })
+          .join('\\n');
+        res.writeHead(upstream.status, {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        return res.end(rewritten);
+      }
       const responseHeaders = {
-        'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+        'Content-Type': upstreamType,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes'
