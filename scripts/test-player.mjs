@@ -99,6 +99,18 @@ try {
     if (playback) break;
     await page.waitForTimeout(1000);
   }
+  const startupUi = playback ? await page.evaluate(() => {
+    const root = document.querySelector('#veyro-automated-smoke-player');
+    return {
+      readyState: window.__veyroSmokeVideo?.readyState ?? 0,
+      overlayHidden: root?.querySelector('.veyro-player-overlay')?.hidden ?? false,
+      retryHidden: root?.querySelector('.vp-retry')?.hidden ?? false
+    };
+  }) : null;
+  check('first-frame-overlay-cleared',
+    Boolean(playback && startupUi?.readyState >= 2 && startupUi.overlayHidden && startupUi.retryHidden),
+    JSON.stringify(startupUi));
+
   const interactions = playback ? await page.evaluate(async () => {
     const video = window.__veyroSmokeVideo;
     const root = document.querySelector('#veyro-automated-smoke-player');
@@ -129,25 +141,33 @@ try {
     const quality = root.querySelector('.vp-quality');
     if (quality && !quality.disabled && quality.options.length > 1) {
       const numericHeight = option => Number(String(option.textContent || '').match(/(\d{3,4})p/i)?.[1] || 0);
-      const manualOptions = Array.from(quality.options).filter(option => option.value !== '-1');
-      const highest = [...manualOptions].sort((a, b) => numericHeight(b) - numericHeight(a))[0];
-      const lower = [...manualOptions].filter(option => option.value !== highest?.value)
+      const manualOptions = Array.from(quality.options).filter(option => option.value !== '-1' && numericHeight(option) > 0);
+      const medium = [...manualOptions].filter(option => numericHeight(option) <= 480)
+        .sort((a, b) => numericHeight(b) - numericHeight(a))[0] ||
+        [...manualOptions].sort((a, b) => numericHeight(b) - numericHeight(a))[0];
+      const mediumHeight = medium ? numericHeight(medium) : 0;
+      const lower = [...manualOptions].filter(option => numericHeight(option) < mediumHeight)
         .sort((a, b) => numericHeight(b) - numericHeight(a))[0];
-      const sequence = [highest, lower, Array.from(quality.options).find(option => option.value === '-1')]
+      const sequence = [medium, lower, Array.from(quality.options).find(option => option.value === '-1')]
         .filter(Boolean);
       result.quality = { options: quality.options.length, transitions: [] };
       for (const target of sequence) {
         const previous = quality.value;
         const beforeTime = video.currentTime;
         const wasPlaying = !video.paused;
+        const expectedHeight = target.value === '-1' ? null : numericHeight(target);
         quality.value = target.value;
         quality.dispatchEvent(new Event('change', { bubbles: true }));
-        // A selected label is not proof that the rendition changed or playback survived.
-        await new Promise(resolve => setTimeout(resolve, 10000));
+        // Wait for the actual decoded rendition, not just the select's value.
+        const transitionDeadline = Date.now() + 25000;
+        while (Date.now() < transitionDeadline) {
+          const timeAdvanced = !wasPlaying || (!video.paused && video.currentTime > beforeTime + 1);
+          const resolutionReady = expectedHeight === null || video.videoHeight === expectedHeight;
+          if (timeAdvanced && resolutionReady) break;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
         const afterTime = video.currentTime;
         const mediaError = video.error ? { code: video.error.code, message: video.error.message } : null;
-        const expectedHeight = target.value === '-1'
-          ? null : numericHeight(target);
         const resolutionMatches = expectedHeight === null ||
           (video.videoHeight > 0 && video.videoHeight === expectedHeight);
         const transition = {
