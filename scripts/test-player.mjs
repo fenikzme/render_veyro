@@ -128,7 +128,7 @@ try {
 
     const quality = root.querySelector('.vp-quality');
     if (quality && !quality.disabled && quality.options.length > 1) {
-      const numericHeight = option => Number(String(option.textContent || '').match(/(\\d{3,4})p/i)?.[1] || 0);
+      const numericHeight = option => Number(String(option.textContent || '').match(/(\d{3,4})p/i)?.[1] || 0);
       const manualOptions = Array.from(quality.options).filter(option => option.value !== '-1');
       const highest = [...manualOptions].sort((a, b) => numericHeight(b) - numericHeight(a))[0];
       const lower = [...manualOptions].filter(option => option.value !== highest?.value)
