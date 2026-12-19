@@ -20,7 +20,7 @@ export async function mountPlayer(root, id) {
   }
 
   let destroyed = false;
-  root.innerHTML = '<div class="veyro-player"><div class="player-overlay"><span class="player-spinner"></span><b>Ищем доступный видеопоток…</b><small>Запросы выполняются через сервер Veyro</small></div><video controls playsinline preload="metadata"></video><div class="player-toolbar"><span id="veyroSource">Veyro Gateway</span><select id="veyroQuality" aria-label="Качество" disabled><option>Авто</option></select><button id="veyroRetry" type="button">Повторить</button></div></div>';
+  root.innerHTML = '<div class="veyro-player"><div class="player-overlay"><span class="player-spinner"></span><b>Ищем видеопоток через Piped…</b><small>Запросы выполняются через сервер Veyro</small></div><video controls playsinline preload="metadata"></video><div class="player-toolbar"><span id="veyroSource">Veyro Gateway</span><select id="veyroQuality" aria-label="Качество" disabled><option>Авто</option></select><button id="veyroRetry" type="button">Повторить</button></div></div>';
   const video = root.querySelector('video');
   const overlay = root.querySelector('.player-overlay');
   const sourceLabel = root.querySelector('#veyroSource');
@@ -37,14 +37,14 @@ export async function mountPlayer(root, id) {
   async function load() {
     if (destroyed) return;
     overlay.hidden = false;
-    overlay.innerHTML = '<span class="player-spinner"></span><b>Подключаемся к видеопотоку…</b><small>Маршрут: браузер → Render → внешний источник</small>';
+    overlay.innerHTML = '<span class="player-spinner"></span><b>Подключаемся к найденному потоку…</b><small>Маршрут: браузер → Render → внешний источник</small>';
     video.pause();
     video.removeAttribute('src');
     video.load();
     quality.disabled = true;
     quality.innerHTML = '<option>Авто</option>';
     let failures = [];
-    for (const provider of ['invidious', 'piped']) {
+    for (const provider of ['piped', 'invidious']) {
       try {
         const streams = await getStreams(provider, id);
         if (!streams.length) throw new Error('Нет совместимых MP4-потоков Google Video');
