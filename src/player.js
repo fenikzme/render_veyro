@@ -49,6 +49,7 @@ export async function mountPlayer(root, id) {
 
   let destroyed = false;
   let activeUrls = [];
+  let activeIndex = 0;
   let hls = null;
   let hlsQualityMode = false;
   let hideControlsTimer = null;
@@ -146,6 +147,7 @@ export async function mountPlayer(root, id) {
     quality.hidden = false;
     retry.hidden = true;
     activeUrls = [];
+    activeIndex = 0;
     overlay.hidden = false;
     setOverlay('Подключаем видеопоток…', 'Проверяем доступные серверные источники');
     video.pause();
@@ -259,6 +261,42 @@ export async function mountPlayer(root, id) {
                 failedHost ? 'host ' + failedHost : '',
                 data?.reason
               ].filter(Boolean).join(' · ');
+              // A 403 commonly means an instance's signed HLS segment URL has
+              // expired or is bound to another egress. Try the next instance
+              // stream automatically before showing a terminal error.
+              const nextIndex = activeUrls.findIndex((candidate, index) => index > activeIndex && candidate.isHls);
+              if (Number(statusCode) === 403 && nextIndex >= 0) {
+                activeIndex = nextIndex;
+                clearHls();
+                hlsQualityMode = false;
+                source.textContent = '403 · пробуем резервный HLS-источник';
+                const fallback = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+                hls = fallback;
+                fallback.on(HlsCtor.Events.ERROR, (_retryEvent, retryData) => {
+                  if (retryData?.fatal && !destroyed && hls === fallback) {
+                    const retryStatus = retryData?.response?.code || retryData?.networkDetails?.status;
+                    if (Number(retryStatus) === 403) {
+                      // Advance to another independent instance URL if available.
+                      const following = activeUrls.findIndex((candidate, index) => index > activeIndex && candidate.isHls);
+                      if (following >= 0) {
+                        activeIndex = following;
+                        clearHls();
+                        const nextHls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+                        hls = nextHls;
+                        nextHls.loadSource(activeUrls[following].url);
+                        nextHls.attachMedia(video);
+                        source.textContent = 'Резервный источник · ' + (activeUrls[following].instance || provider);
+                        return;
+                      }
+                    }
+                    setOverlay('Не удалось воспроизвести HLS-поток',
+                      retryData?.details || 'Резервные источники также отклонили запрос.', true);
+                  }
+                });
+                fallback.loadSource(activeUrls[nextIndex].url);
+                fallback.attachMedia(video);
+                return;
+              }
               setOverlay('Не удалось воспроизвести HLS-поток',
                 detail || 'Источник найден, но передача сегментов завершилась ошибкой. Попробуйте повторить подключение.', true);
             }
