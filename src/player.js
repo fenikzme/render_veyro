@@ -301,6 +301,18 @@ export async function mountPlayer(root, id) {
             }
           };
           hls.on(HlsCtor.Events.LEVELS_UPDATED, renderQualityOptions);
+          hls.on(HlsCtor.Events.LEVEL_SWITCHING, (_event, data) => {
+            const level = hls?.levels?.[data?.level];
+            diag('HLS: переход на качество', {
+              detail: 'level=' + data?.level + ' · ' + (level?.height || '?') + 'p'
+            });
+          });
+          hls.on(HlsCtor.Events.LEVEL_SWITCHED, (_event, data) => {
+            const level = hls?.levels?.[data?.level];
+            diag('HLS: качество применено', {
+              detail: 'level=' + data?.level + ' · ' + (level?.height || '?') + 'p · video=' + video.videoWidth + 'x' + video.videoHeight
+            });
+          });
           hls.on(HlsCtor.Events.MANIFEST_PARSED, renderQualityOptions);
           hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, () => { renderAudioOptions(); preferRussianAudio(); });
           hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, () => {
