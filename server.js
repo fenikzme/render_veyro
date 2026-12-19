@@ -48,7 +48,7 @@ async function routedFetch(target, init, req, url) {
     if (direct.body) await direct.body.cancel().catch(() => {});
     return await undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
   } catch (error) {
-    if (!canFallback) throw error;
+    if (init?.signal?.aborted || !canFallback) throw error;
     console.warn('[media-route] direct fetch failed; retrying through proxy ' +
       JSON.stringify({ path: url.pathname, code: error?.cause?.code || error?.code || null }));
     return await undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
