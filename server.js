@@ -2,9 +2,23 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ProxyAgent, setGlobalDispatcher } from 'undici';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 10000);
+
+// Optional outbound proxy for all server-side fetch() requests.
+// Keep credentials in Render environment variables; never log the URL.
+const OUTBOUND_PROXY_URL = (process.env.OUTBOUND_PROXY_URL || '').trim();
+if (OUTBOUND_PROXY_URL) {
+  let proxyUrl;
+  try { proxyUrl = new URL(OUTBOUND_PROXY_URL); }
+  catch { throw new Error('OUTBOUND_PROXY_URL is not a valid URL.'); }
+  if (!['http:', 'https:'].includes(proxyUrl.protocol) || !proxyUrl.hostname || !proxyUrl.port) {
+    throw new Error('OUTBOUND_PROXY_URL must be an HTTP(S) proxy URL with a host and port.');
+  }
+  setGlobalDispatcher(new ProxyAgent(OUTBOUND_PROXY_URL));
+}
 const ALLOWED = new Set(['search', 'videos', 'videos/rate', 'channels', 'playlistItems', 'playlists', 'subscriptions']);
 const TYPES = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp', '.json':'application/json; charset=utf-8' };
 
@@ -23,7 +37,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/api/proxy-status') {
-      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
+      return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
     if (url.pathname.startsWith('/api/player/')) {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
