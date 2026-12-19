@@ -34,6 +34,8 @@ const server = http.createServer(async (req, res) => {
       const getJson = async (target, ms=9000) => { const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('Upstream HTTP ' + r.status); return r.json(); };
       const instances = [];
       if (provider === 'invidious') {
+        // Known public instance with a working API and HLS endpoint; keep it as a fallback if the directory is unreachable.
+        instances.push('https://yt.chocolatemoo53.com');
         if (process.env.INVIDIOUS_INSTANCES) instances.push(...process.env.INVIDIOUS_INSTANCES.split(','));
         try {
           const list = await getJson('https://api.invidious.io/instances.json?sort_by=health', 7000);
