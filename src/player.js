@@ -185,6 +185,20 @@ export async function mountPlayer(root, id) {
         const selected = activeUrls[0];
         if (selected.isHls && HlsCtor?.isSupported()) {
           hls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+          const preferRussianAudio = () => {
+            if (!hls || destroyed || !Array.isArray(hls.audioTracks)) return;
+            const russianIndex = hls.audioTracks.findIndex(track => {
+              const language = String(track.lang || track.language || '').toLowerCase();
+              const name = String(track.name || track.label || '').toLowerCase();
+              return /^(ru|rus)(-|$)/.test(language) || /russian|русск/.test(name);
+            });
+            if (russianIndex >= 0 && hls.audioTrack !== russianIndex) {
+              hls.audioTrack = russianIndex;
+              source.textContent = 'Veyro Gateway · ' + provider + ' · Русская аудиодорожка';
+            }
+          };
+          hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, preferRussianAudio);
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, preferRussianAudio);
           hls.on(HlsCtor.Events.ERROR, (_event, data) => {
             if (data?.fatal && !destroyed) {
               source.textContent = 'Ошибка HLS-потока';
