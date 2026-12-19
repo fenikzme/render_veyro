@@ -151,7 +151,8 @@ async function authorizeYouTube() {
   if (!yt.isSignedIn()) { await login(); return false; }
   if (yt.hasYouTubeAccess()) return true;
   await loadGoogle();
-  const {clientId} = yt.config();
+  let {clientId} = yt.config();
+  try { const configResponse = await fetch('/api/auth/google/config', {cache: 'no-store'}); if (configResponse.ok) { const config = await configResponse.json().catch(() => ({})); if (config.clientId) clientId = config.clientId; } } catch {}
   if (!clientId) throw new Error('Google OAuth Client ID не настроен.');
   return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
@@ -171,8 +172,12 @@ async function authorizeYouTube() {
   });
 }
 function logoutGoogle() {
-  const accessToken = yt.getAccessToken?.();
-  if (accessToken && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(accessToken, () => {});
+  const youtubeToken = yt.getYouTubeAccessToken?.();
+  const identityToken = yt.getIdentityAccessToken?.();
+  if (window.google?.accounts?.oauth2?.revoke) {
+    if (youtubeToken) google.accounts.oauth2.revoke(youtubeToken, () => {});
+    if (identityToken && identityToken !== youtubeToken) google.accounts.oauth2.revoke(identityToken, () => {});
+  }
   yt.setToken(null);
   yt.setIdentityToken(null);
   signedInUser = null;
