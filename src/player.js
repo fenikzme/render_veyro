@@ -7,7 +7,7 @@ async function getStreams(provider, id) {
   // request with the opposite header only repeated the same slow API lookup.
   const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
     cache: 'no-store',
-    headers: preferredRoute === 'proxy' ? { 'X-Veyro-Route': 'proxy' } : {}
+    headers: { 'X-Veyro-Route': preferredRoute }
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
@@ -248,7 +248,7 @@ export async function mountPlayer(root, id) {
             label: s.quality || 'Авто',
             url: '/api/stream?url=' + encodeURIComponent(s.url) +
               (s.instance ? '&instance=' + encodeURIComponent(s.instance) : '') +
-              (route === 'proxy' ? '&route=proxy' : ''),
+              '&route=' + route,
             provider,
             instance: s.instance || '',
             route,
