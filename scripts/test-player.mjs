@@ -67,6 +67,67 @@ try {
     if (playback) break;
     await page.waitForTimeout(1000);
   }
+  const interactions = await page.evaluate(async () => {
+    const video = window.__veyroSmokeVideo;
+    const root = document.querySelector('#veyro-automated-smoke-player');
+    const result = {};
+    if (!video || !root) return { error: 'Player elements not found' };
+
+    const speedButton = root.querySelector('.vp-speed');
+    if (speedButton) {
+      const before = video.playbackRate;
+      speedButton.click();
+      result.speed = { before, after: video.playbackRate, ok: video.playbackRate !== before };
+      video.playbackRate = 1;
+    }
+
+    if (Number.isFinite(video.duration) && video.duration > 8) {
+      const target = Math.min(video.duration - 2, Math.max(5, video.currentTime + 4));
+      const before = video.currentTime;
+      video.currentTime = target;
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 2500);
+        video.addEventListener('seeked', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      result.seek = { before, target, after: video.currentTime, ok: Math.abs(video.currentTime - target) < 3 };
+    } else {
+      result.seek = { skipped: true, reason: 'Duration unavailable or too short' };
+    }
+
+    const quality = root.querySelector('.vp-quality');
+    if (quality && !quality.disabled && quality.options.length > 1) {
+      const previous = quality.value;
+      quality.value = quality.options[quality.options.length - 1].value;
+      quality.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      result.quality = { previous, selected: quality.value, options: quality.options.length, ok: quality.value !== previous };
+    } else {
+      result.quality = { skipped: true, reason: 'Only one selectable quality is exposed by this stream' };
+    }
+
+    const audio = root.querySelector('.vp-audio');
+    if (audio && !audio.disabled && audio.options.length > 1) {
+      const previous = audio.value;
+      audio.value = audio.options[1].value;
+      audio.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      result.audio = { previous, selected: audio.value, options: audio.options.length, ok: audio.value !== previous };
+    } else {
+      result.audio = { skipped: true, reason: 'Stream exposes fewer than two selectable audio tracks' };
+    }
+    return result;
+  });
+
+  check('playback-speed-control', Boolean(interactions.speed?.ok),
+    interactions.speed ? JSON.stringify(interactions.speed) : 'Speed control unavailable');
+  check('seek-control', interactions.seek?.skipped || Boolean(interactions.seek?.ok),
+    JSON.stringify(interactions.seek));
+  check('quality-control', interactions.quality?.skipped || Boolean(interactions.quality?.ok),
+    JSON.stringify(interactions.quality));
+  check('audio-track-control', interactions.audio?.skipped || Boolean(interactions.audio?.ok),
+    JSON.stringify(interactions.audio));
+  report.interactions = interactions;
+
   const state = await page.evaluate(() => {
     const v = window.__veyroSmokeVideo;
     return v ? {
