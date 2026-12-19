@@ -79,7 +79,7 @@ export async function mountPlayer(root, id) {
           <button class="vp-fullscreen" type="button" aria-label="На весь экран">⛶</button>
         </div>
       </div>
-      <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span><button class="vp-diagnostics-toggle" type="button">Диагностика</button></div>
+      <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span></div><button class="vp-diagnostics-toggle" type="button">Диагностика</button>
       <section class="vp-diagnostics" hidden aria-label="Диагностика воспроизведения"><header><b>Диагностика плеера</b><span class="vp-diagnostics-summary">Ожидание…</span><button class="vp-diagnostics-copy" type="button">Копировать отчёт</button><button class="vp-diagnostics-close" type="button" aria-label="Закрыть">×</button></header><pre class="vp-diagnostics-log"></pre></section>
       <button class="vp-retry" type="button" hidden>Повторить подключение</button>
     </div>`;
