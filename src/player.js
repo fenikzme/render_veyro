@@ -14,7 +14,7 @@ async function getStreams(provider, id) {
     try {
       const u = new URL(item.url);
       const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
-        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com');
+        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
       const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
       return u.protocol === 'https:' && hostAllowed && !isAudio;
     } catch { return false; }
