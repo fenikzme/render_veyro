@@ -483,7 +483,7 @@ export async function mountPlayer(root, id) {
     } catch {}
   });
   retry.addEventListener('click', load);
-  shell.addEventListener('mousemove', showControls);
+  shell.addEventListener('mousemove', showControls);\n  shell.addEventListener('pointerdown', showControls);
   shell.addEventListener('touchstart', showControls, { passive: true });
   shell.addEventListener('mouseleave', () => {
     clearTimeout(hideControlsTimer);
