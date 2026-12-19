@@ -25,6 +25,49 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'server-side-youtube-data-api-proxy', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
+    if (url.pathname.startsWith('/api/player/')) {
+      if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
+      const parts = url.pathname.split('/').filter(Boolean);
+      const provider = parts[2], id = parts[3] || '';
+      if (!['invidious','piped'].includes(provider) || !/^[a-zA-Z0-9_-]{6,20}$/.test(id)) return send(res, 400, { error: { message: 'Invalid player request.' } });
+      const safeHttps = value => { try { const u = new URL(value); return u.protocol === 'https:' ? u : null; } catch { return null; } };
+      const getJson = async (target, ms=9000) => { const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('Upstream HTTP ' + r.status); return r.json(); };
+      const instances = [];
+      if (provider === 'invidious') {
+        if (process.env.INVIDIOUS_INSTANCES) instances.push(...process.env.INVIDIOUS_INSTANCES.split(','));
+        try {
+          const list = await getJson('https://api.invidious.io/instances.json?sort_by=health', 7000);
+          for (const entry of Array.isArray(list) ? list : []) {
+            const meta = entry[1] || {}, base = safeHttps(meta.uri || ('https://' + entry[0]));
+            if (base && meta.type === 'https' && meta.api !== false) instances.push(base.origin);
+          }
+        } catch {}
+      } else {
+        if (process.env.PIPED_INSTANCES) instances.push(...process.env.PIPED_INSTANCES.split(','));
+        try {
+          const list = await getJson('https://piped-instances.kavin.rocks/', 7000);
+          for (const item of Array.isArray(list) ? list : []) {
+            const base = safeHttps(typeof item === 'string' ? item : (item.api_url || item.apiUrl || item.url));
+            if (base) instances.push(base.origin);
+          }
+        } catch {}
+      }
+      const bases = [...new Set(instances.map(safeHttps).filter(Boolean).map(u => u.origin))].slice(0, 7);
+      for (const base of bases) {
+        try {
+          const data = provider === 'invidious'
+            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
+            : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
+          const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
+          const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
+            provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
+            container: s.container || s.format || s.type || s.mimeType || 'video'
+          }));
+          if (streams.length) return send(res, 200, { provider, streams });
+        } catch {}
+      }
+      return send(res, 502, { error: { message: 'Нет доступного потока от ' + provider + '. Инстансы не ответили или не предоставили совместимый формат.' } });
+    }
     if (url.pathname === '/api/image') {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
       const raw = url.searchParams.get('url');
