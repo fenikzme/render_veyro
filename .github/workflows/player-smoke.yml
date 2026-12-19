@@ -29,6 +29,11 @@ jobs:
         run: npm install
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Check JavaScript syntax
+        run: |
+          node --check server.js
+          node --check src/player.js
+          node --check scripts/test-player.mjs
       - name: Allow Render deployment to finish
         if: github.event_name == 'push'
         run: sleep 120
