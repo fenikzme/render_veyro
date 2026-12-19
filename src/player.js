@@ -413,7 +413,15 @@ export async function mountPlayer(root, id) {
   });
   quality.addEventListener('change', () => {
     if (hlsQualityMode && hls) {
-      hls.currentLevel = Number(quality.value);
+      const requestedLevel = Number(quality.value);
+      // Switch at the next fragment boundary. currentLevel forces an immediate
+      // buffer flush and can leave mobile browsers stalled while the new level
+      // is fetched; nextLevel preserves the already-buffered playback.
+      hls.nextLevel = requestedLevel;
+      diag('Запрошено переключение качества HLS', {
+        detail: requestedLevel < 0 ? 'Автоматическое качество' :
+          (hls.levels?.[requestedLevel]?.height || 'уровень ' + requestedLevel) + 'p'
+      });
       return;
     }
     const selected = activeUrls[Number(quality.value)];
@@ -435,14 +443,32 @@ export async function mountPlayer(root, id) {
         });
         if (russianIndex >= 0) hls.audioTrack = russianIndex;
       };
-      hls.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, preferRussianAudio);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, preferRussianAudio);
-      hls.loadSource(selected.url);
-      hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-        if (Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
-        if (wasPlaying) video.play().catch(() => {});
+      const replacement = hls;
+      replacement.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, preferRussianAudio);
+      replacement.on(window.Hls.Events.MANIFEST_PARSED, preferRussianAudio);
+      replacement.on(window.Hls.Events.ERROR, (_event, data) => {
+        if (destroyed || hls !== replacement) return;
+        const status = data?.response?.code || data?.networkDetails?.status;
+        diag('Ошибка нового HLS-потока после смены качества', {
+          status, detail: (data?.details || data?.type || 'unknown') + ' · fatal=' + Boolean(data?.fatal)
+        });
+        if (!data?.fatal) return;
+        source.textContent = 'Ошибка нового качества';
+        setOverlay('Не удалось загрузить выбранное качество',
+          (data?.details || 'Ошибка HLS') + (status ? ' · HTTP ' + status : '') +
+          '. Попробуйте другое качество.', true);
       });
+      replacement.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (destroyed || hls !== replacement) return;
+        if (Number.isFinite(video.duration)) {
+          video.currentTime = Math.min(position, Math.max(0, video.duration - 1));
+        }
+        if (wasPlaying) video.play().catch(error => {
+          diag('Не удалось возобновить воспроизведение после смены качества', { detail: error.message || 'play() rejected' });
+        });
+      });
+      replacement.loadSource(selected.url);
+      replacement.attachMedia(video);
     } else {
       video.src = selected.url;
       video.load();
