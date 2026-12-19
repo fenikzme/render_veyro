@@ -7,7 +7,7 @@ const timeoutMs = Number(process.env.VEYRO_TEST_TIMEOUT_MS || 120000);
 const startedAt = new Date().toISOString();
 const report = {
   startedAt, baseUrl, videoId, passed: false,
-  checks: [], streamResponses: [], consoleErrors: [], pageErrors: [], failure: null
+  checks: [], streamResponses: [], mediaEvents: [], requestFailures: [], consoleErrors: [], pageErrors: [], failure: null
 };
 const safeUrl = value => {
   try { const u = new URL(value); return u.origin + u.pathname; }
@@ -40,7 +40,15 @@ try {
       upstreamHost: headers['x-veyro-upstream-host'] || null,
       upstreamLength: headers['x-veyro-upstream-length'] || null
     };
+    try {
+      const bytes = await response.body();
+      item.bodyBytes = bytes.length;
+      item.firstBytesHex = bytes.subarray(0, 12).toString('hex');
+    } catch (error) { item.bodyReadError = String(error.message).slice(0, 160); }
     report.streamResponses.push(item);
+  });
+  page.on('requestfailed', request => {
+    if (request.url().includes('/api/stream')) report.requestFailures.push({ url: safeUrl(request.url()), error: request.failure()?.errorText || 'unknown' });
   });
 
   const moduleResponse = await fetch(baseUrl + '/src/player.js', { signal: AbortSignal.timeout(15000) });
@@ -72,6 +80,10 @@ try {
     const attempt = () => video.play().catch(() => {});
     video.addEventListener('loadedmetadata', attempt);
     video.addEventListener('canplay', attempt);
+    for (const event of ['loadstart','loadedmetadata','loadeddata','canplay','playing','waiting','stalled','suspend','error','emptied']) {
+      video.addEventListener(event, () => window.__veyroMediaEvents.push({event, time: video.currentTime, readyState: video.readyState, networkState: video.networkState, error: video.error?.code || null}));
+    }
+    window.__veyroMediaEvents = [];
     video.addEventListener('playing', () => { window.__veyroSmokePlaying = true; });
     window.__veyroSmokeVideo = video;
     attempt();
@@ -87,7 +99,7 @@ try {
     if (playback) break;
     await page.waitForTimeout(1000);
   }
-  const interactions = await page.evaluate(async () => {
+  const interactions = playback ? await page.evaluate(async () => {
     const video = window.__veyroSmokeVideo;
     const root = document.querySelector('#veyro-automated-smoke-player');
     const result = {};
@@ -138,15 +150,15 @@ try {
       result.audio = { skipped: true, reason: 'Stream exposes fewer than two selectable audio tracks' };
     }
     return result;
-  });
+  }) : { skipped: true, reason: 'Playback did not start; controls not exercised against unloaded media' };
 
-  check('playback-speed-control', Boolean(interactions.speed?.ok),
+  check('playback-speed-control', interactions.skipped || Boolean(interactions.speed?.ok),
     interactions.speed ? JSON.stringify(interactions.speed) : 'Speed control unavailable');
-  check('seek-control', interactions.seek?.skipped || Boolean(interactions.seek?.ok),
+  check('seek-control', interactions.skipped || interactions.seek?.skipped || Boolean(interactions.seek?.ok),
     JSON.stringify(interactions.seek));
-  check('quality-control', interactions.quality?.skipped || Boolean(interactions.quality?.ok),
+  check('quality-control', interactions.skipped || interactions.quality?.skipped || Boolean(interactions.quality?.ok),
     JSON.stringify(interactions.quality));
-  check('audio-track-control', interactions.audio?.skipped || Boolean(interactions.audio?.ok),
+  check('audio-track-control', interactions.skipped || interactions.audio?.skipped || Boolean(interactions.audio?.ok),
     JSON.stringify(interactions.audio));
   report.interactions = interactions;
   check('no-uncaught-page-errors', report.pageErrors.length === 0,
@@ -169,6 +181,7 @@ try {
   check('stream-failures-recovered', failedStreams.length === 0 || playback,
     failedStreams.length ? failedStreams.map(x => x.status + ' ' + x.url).join('; ') + (playback ? ' (playback recovered)' : '') : 'No HTTP errors from stream relay');
 
+  report.mediaEvents = await page.evaluate(() => window.__veyroMediaEvents || []).catch(() => []);
   report.playerState = state;
   report.passed = report.checks.every(item => item.ok);
   if (!report.passed) report.failure = 'One or more player smoke checks failed.';
