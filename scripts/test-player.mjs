@@ -1,0 +1,99 @@
+import { chromium } from 'playwright';
+import { mkdir, writeFile } from 'node:fs/promises';
+
+const baseUrl = (process.env.VEYRO_BASE_URL || 'https://veyro-pk4d.onrender.com').replace(/\\/$/, '');
+const videoId = process.env.VEYRO_TEST_VIDEO_ID || 'h6PrQRL47nM';
+const timeoutMs = Number(process.env.VEYRO_TEST_TIMEOUT_MS || 120000);
+const startedAt = new Date().toISOString();
+const report = {
+  startedAt, baseUrl, videoId, passed: false,
+  checks: [], streamResponses: [], consoleErrors: [], pageErrors: [], failure: null
+};
+const safeUrl = value => {
+  try { const u = new URL(value); return u.origin + u.pathname; }
+  catch { return String(value).slice(0, 180); }
+};
+const check = (name, ok, detail = '') => report.checks.push({ name, ok: Boolean(ok), detail });
+
+let browser;
+try {
+  const health = await fetch(baseUrl + '/api/proxy-status', { signal: AbortSignal.timeout(15000) });
+  check('service-health', health.ok, 'HTTP ' + health.status);
+  if (!health.ok) throw new Error('Veyro service health check failed: HTTP ' + health.status);
+
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('console', message => {
+    if (message.type() === 'error') report.consoleErrors.push(message.text().slice(0, 500));
+  });
+  page.on('pageerror', error => report.pageErrors.push(String(error.message).slice(0, 500)));
+  page.on('response', async response => {
+    const url = response.url();
+    if (!url.includes('/api/stream')) return;
+    const item = { status: response.status(), url: safeUrl(url), contentType: response.headers()['content-type'] || '' };
+    report.streamResponses.push(item);
+  });
+
+  const nav = await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+  check('homepage-load', Boolean(nav && nav.ok()), 'HTTP ' + (nav?.status() ?? 'no response'));
+  if (!nav?.ok()) throw new Error('Homepage did not load.');
+
+  await page.evaluate(async id => {
+    const root = document.createElement('div');
+    root.id = 'veyro-automated-smoke-player';
+    root.style.cssText = 'position:fixed;left:0;top:0;width:960px;z-index:999999;background:#000';
+    document.body.appendChild(root);
+    const module = await import('/src/player.js');
+    await module.mountPlayer(root, id);
+    const video = root.querySelector('video');
+    video.muted = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    const attempt = () => video.play().catch(() => {});
+    video.addEventListener('loadedmetadata', attempt);
+    video.addEventListener('canplay', attempt);
+    video.addEventListener('playing', () => { window.__veyroSmokePlaying = true; });
+    window.__veyroSmokeVideo = video;
+    attempt();
+  }, videoId);
+
+  const deadline = Date.now() + timeoutMs;
+  let playback = false;
+  while (Date.now() < deadline) {
+    playback = await page.evaluate(() => {
+      const v = window.__veyroSmokeVideo;
+      return Boolean(v && !v.paused && v.currentTime > 0.25);
+    }).catch(() => false);
+    if (playback) break;
+    await page.waitForTimeout(1000);
+  }
+  const state = await page.evaluate(() => {
+    const v = window.__veyroSmokeVideo;
+    return v ? {
+      currentTime: v.currentTime, paused: v.paused, readyState: v.readyState,
+      networkState: v.networkState, error: v.error ? { code: v.error.code, message: v.error.message } : null,
+      diagnostics: document.querySelector('.vp-diagnostics-log')?.textContent?.slice(-5000) || ''
+    } : null;
+  });
+  check('player-mounted', Boolean(state), state ? 'Player video element created' : 'No video element');
+  check('playback-started', playback, state ? JSON.stringify({ currentTime: state.currentTime, readyState: state.readyState, error: state.error }) : 'No video state');
+  const successfulStreams = report.streamResponses.filter(x => x.status >= 200 && x.status < 300);
+  const failedStreams = report.streamResponses.filter(x => x.status >= 400);
+  check('stream-relay-responded', successfulStreams.length > 0,
+    successfulStreams.length + ' successful / ' + failedStreams.length + ' failed stream requests');
+  check('no-fragment-http-errors', failedStreams.length === 0,
+    failedStreams.map(x => x.status + ' ' + x.url).join('; ') || 'No HTTP errors from stream relay');
+
+  report.playerState = state;
+  report.passed = report.checks.every(item => item.ok);
+  if (!report.passed) report.failure = 'One or more player smoke checks failed.';
+} catch (error) {
+  report.failure = error?.stack || String(error);
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  report.finishedAt = new Date().toISOString();
+  await mkdir('artifacts', { recursive: true });
+  await writeFile('artifacts/player-smoke.json', JSON.stringify(report, null, 2) + '\n');
+  console.log(JSON.stringify(report, null, 2));
+}
+if (!report.passed) process.exitCode = 1;
