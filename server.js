@@ -206,7 +206,7 @@ const server = http.createServer(async (req, res) => {
               for (let i = 0; i + 1 < parts.length; i += 2) {
                 const key = decodeURIComponent(parts[i]);
                 const value = decodeURIComponent(parts[i + 1].replace(/\+/g, '%20'));
-                if (key) params.append(key, value);
+                if (key) params.set(key, value);
               }
               const chunkHost = params.get('hls_chunk_host') || '';
               const fvip = chunkHost.match(/r(\d+)---/i)?.[1];
@@ -237,6 +237,31 @@ const server = http.createServer(async (req, res) => {
         });
         return res.end(rewritten);
       }
+      // Some public Invidious instances intermittently answer signed HLS
+      // segment requests with HTTP 200 but an empty body. Passing that through
+      // makes hls.js report fragParsingError and permanently stalls playback.
+      // Buffer only video segment responses so an empty response can be retried
+      // on the same egress before it reaches the browser.
+      let segmentBytes = null;
+      if (/^\\/videoplayback(?:\\/|$)/i.test(target.pathname) && req.method === 'GET') {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          segmentBytes = Buffer.from(await upstream.arrayBuffer());
+          if (segmentBytes.length > 0) break;
+          if (attempt < 2) {
+            console.warn('[stream-relay] empty HLS segment; retrying ' + JSON.stringify({
+              host: finalUrl.hostname, attempt: attempt + 1, status: upstream.status
+            }));
+            upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
+            if (!upstream.ok) break;
+          }
+        }
+        if (!segmentBytes.length) {
+          console.warn('[stream-relay] empty HLS segment after retries ' + JSON.stringify({
+            host: finalUrl.hostname, status: upstream.status
+          }));
+          return send(res, 502, { error: { message: 'Upstream returned an empty HLS segment.' } });
+        }
+      }
       const responseHeaders = {
         'Content-Type': upstreamType,
         'Cache-Control': 'no-store',
@@ -252,7 +277,11 @@ const server = http.createServer(async (req, res) => {
         if (value) responseHeaders[name] = value;
       }
       res.writeHead(upstream.status, responseHeaders);
-      if (req.method === 'HEAD' || !upstream.body) return res.end();
+      if (req.method === 'HEAD' || (!upstream.body && !segmentBytes)) return res.end();
+      if (segmentBytes) {
+        res.setHeader('Content-Length', String(segmentBytes.length));
+        return res.end(segmentBytes);
+      }
       const { Readable } = await import('node:stream');
       Readable.fromWeb(upstream.body).on('error', () => res.destroy()).pipe(res);
       return;
