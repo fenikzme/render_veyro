@@ -30,7 +30,13 @@ try {
   page.on('response', async response => {
     const url = response.url();
     if (!url.includes('/api/stream')) return;
-    const item = { status: response.status(), url: safeUrl(url), contentType: response.headers()['content-type'] || '' };
+    const headers = response.headers();
+    const item = {
+      status: response.status(), url: safeUrl(url),
+      contentType: headers['content-type'] || '',
+      upstreamStatus: headers['x-veyro-upstream-status'] || null,
+      upstreamHost: headers['x-veyro-upstream-host'] || null
+    };
     report.streamResponses.push(item);
   });
 
