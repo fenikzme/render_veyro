@@ -267,6 +267,17 @@ export async function mountPlayer(root, id) {
     clearHls();
     if (selected.isHls && window.Hls?.isSupported()) {
       hls = new window.Hls({ enableWorker: true, backBufferLength: 30 });
+      const preferRussianAudio = () => {
+        if (!hls || destroyed || !Array.isArray(hls.audioTracks)) return;
+        const russianIndex = hls.audioTracks.findIndex(track => {
+          const language = String(track.lang || track.language || '').toLowerCase();
+          const name = String(track.name || track.label || '').toLowerCase();
+          return /^(ru|rus)(-|$)/.test(language) || /russian|русск/.test(name);
+        });
+        if (russianIndex >= 0) hls.audioTrack = russianIndex;
+      };
+      hls.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, preferRussianAudio);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, preferRussianAudio);
       hls.loadSource(selected.url);
       hls.attachMedia(video);
       hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
