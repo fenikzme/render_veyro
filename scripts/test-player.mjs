@@ -130,10 +130,21 @@ try {
     if (quality && !quality.disabled && quality.options.length > 1) {
       const previous = quality.value;
       const alternate = Array.from(quality.options).find(option => option.value !== previous);
+      const beforeTime = video.currentTime;
+      const wasPlaying = !video.paused;
       quality.value = alternate?.value ?? previous;
       quality.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise(resolve => setTimeout(resolve, 2500));
-      result.quality = { previous, selected: quality.value, options: quality.options.length, ok: quality.value !== previous };
+      // A dropdown value change is not proof of a successful quality switch.
+      // Require the media clock to keep advancing after the switch request.
+      await new Promise(resolve => setTimeout(resolve, 10000));
+      const afterTime = video.currentTime;
+      const mediaError = video.error ? { code: video.error.code, message: video.error.message } : null;
+      result.quality = {
+        previous, selected: quality.value, options: quality.options.length,
+        beforeTime, afterTime, wasPlaying, pausedAfter: video.paused,
+        mediaError,
+        ok: quality.value !== previous && (!wasPlaying || (!video.paused && afterTime > beforeTime + 1))
+      };
     } else {
       result.quality = { skipped: true, reason: 'Only one selectable quality is exposed by this stream' };
     }
