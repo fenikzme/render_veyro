@@ -1,29 +1,37 @@
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-async function getStreams(provider, id) {
-  const preferredRoute = localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct';
-  // The server pins media requests to its configured egress so the HLS
-  // manifest and its signed segments use the same IP. Retrying the identical
-  // request with the opposite header only repeated the same slow API lookup.
-  const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
-    cache: 'no-store',
-    headers: { 'X-Veyro-Route': preferredRoute }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
-    throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
-  }
-  const streams = data.streams.filter(item => {
+async function getStreams(provider, id, routeOverride = null) {
+  const preferredRoute = routeOverride || (localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct');
+  const routes = routeOverride
+    ? [routeOverride]
+    : [preferredRoute, preferredRoute === 'proxy' ? 'direct' : 'proxy'];
+  let lastError = null;
+  for (const route of routes) {
     try {
-      const u = new URL(item.url);
-      const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
-        u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
-      const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
-      return u.protocol === 'https:' && hostAllowed && !isAudio;
-    } catch { return false; }
-  });
-  if (!streams.length) throw new Error(provider + ' не вернул совместимых видеопотоков');
-  return streams.map(item => ({ ...item, veyroRoute: preferredRoute }));
+      const response = await fetch('/api/player/' + provider + '/' + encodeURIComponent(id), {
+        cache: 'no-store',
+        headers: { 'X-Veyro-Route': route }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(data.streams) || !data.streams.length) {
+        throw new Error(data?.error?.detail || data?.error?.message || provider + ' недоступен');
+      }
+      const streams = data.streams.filter(item => {
+        try {
+          const u = new URL(item.url);
+          const hostAllowed = u.hostname === 'googlevideo.com' || u.hostname.endsWith('.googlevideo.com') ||
+            u.hostname === 'proxy.piped.private.coffee' || u.hostname === 'player.odycdn.com' || u.hostname === 'yt.chocolatemoo53.com' || u.hostname.endsWith('.chocolatemoo53.com') || u.hostname === 'inv.nadeko.net' || u.hostname === 'invidious.nerdvpn.de' || u.hostname === 'invidious.privacyredirect.com';
+          const isAudio = /audio/i.test(item.container || '') || /audio/i.test(item.type || '');
+          return u.protocol === 'https:' && hostAllowed && !isAudio;
+        } catch { return false; }
+      });
+      if (!streams.length) throw new Error(provider + ' не вернул совместимых видеопотоков');
+      return streams.map(item => ({ ...item, veyroRoute: route }));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error(provider + ' недоступен');
 }
 
 let hlsScriptPromise = null;
@@ -60,6 +68,7 @@ export async function mountPlayer(root, id) {
   let selectedHlsQuality = -1;
   let hideControlsTimer = null;
   let startupTimer = null;
+  let startupRouteRetryUsed = false;
   root.innerHTML = `
     <div class="veyro-player">
       <video playsinline preload="metadata" disablepictureinpicture="false"></video>
@@ -187,8 +196,9 @@ export async function mountPlayer(root, id) {
     if (hls) { hls.destroy(); hls = null; }
   }
 
-  async function load() {
+  async function load(routeOverride = null) {
     if (destroyed) return;
+    if (!routeOverride) startupRouteRetryUsed = false;
     clearTimeout(startupTimer);
     startupTimer = null;
     clearHls();
@@ -216,7 +226,7 @@ export async function mountPlayer(root, id) {
       diag('Запрос API источника', { provider });
       try {
         const apiStarted = performance.now();
-        const streams = await getStreams(provider, id);
+        const streams = await getStreams(provider, id, routeOverride);
         diag('API источника ответил', { provider, detail: streams.length + ' поток(ов), ' + Math.round(performance.now()-apiStarted) + ' мс' });
         const hasHls = streams.some(s => /hls|mpegurl/i.test(String(s.container || '')));
         let HlsCtor = null;
@@ -450,8 +460,20 @@ export async function mountPlayer(root, id) {
             instance: selected.instance,
             detail: 'readyState=' + video.readyState + ' · networkState=' + video.networkState
           });
-          // A slow HLS source can deliver its first frame after this timer.
-          // Never put a fatal overlay over a stream that may still recover.
+          // If the preferred egress produced a manifest but no first frame,
+          // retry once through the other route. Signed HLS URLs can be IP-bound.
+          if (selected.route === 'direct' && !startupRouteRetryUsed) {
+            startupRouteRetryUsed = true;
+            diag('Первый кадр не получен · повтор через proxy', {
+              provider,
+              instance: selected.instance,
+              detail: 'Переключаем запросы API и сегментов на один proxy-egress'
+            });
+            load('proxy');
+            return;
+          }
+          // Do not block the player with a fatal overlay: the stream can still
+          // recover after a long upstream delay.
           overlay.hidden = true;
           retry.hidden = true;
           source.textContent = 'Ожидаем первый кадр… нажмите ▶, когда видео будет готово';
@@ -619,7 +641,7 @@ export async function mountPlayer(root, id) {
       else if (document.pictureInPictureEnabled && video.requestPictureInPicture) await video.requestPictureInPicture();
     } catch {}
   });
-  retry.addEventListener('click', load);
+  retry.addEventListener('click', () => load());
   shell.addEventListener('mousemove', showControls);
   shell.addEventListener('pointerdown', showControls);
   shell.addEventListener('touchstart', showControls, { passive: true });
