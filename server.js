@@ -147,7 +147,7 @@ const server = http.createServer(async (req, res) => {
           const data = provider === 'invidious'
             ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=false', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
-          const raw = provider === 'invidious' ? [...(data.formatStreams || []), ...(data.adaptiveFormats || [])] : (data.videoStreams || []).filter(s => !s.videoOnly);
+          const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
           const streams = raw.filter(s => { const u = safeHttps(s.url); return u && (provider !== 'piped' || !/(^|\.)googlevideo\.com$/i.test(u.hostname)); }).map(s => ({
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
             container: s.container || s.format || s.type || s.mimeType || 'video'
