@@ -74,7 +74,12 @@ const server = http.createServer(async (req, res) => {
       const allowedStreamUrl = value => value.protocol === 'https:' && allowedHost(value.hostname) &&
         (value.hostname !== 'www.youtube.com' || value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback'));
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
-      const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
+      const headers = {
+        'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0',
+        'Accept': '*/*',
+        'Referer': 'https://www.youtube.com/',
+        'Origin': 'https://www.youtube.com'
+      };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
       const upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
