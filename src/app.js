@@ -94,9 +94,19 @@ function updateGoogleAccountUI() {
 }
 function loadGoogle() { if (googleLoaded) return Promise.resolve(); return new Promise((resolve,reject) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = () => { googleLoaded = true; resolve(); }; s.onerror = () => reject(new Error('Не удалось загрузить Google Sign-In.')); document.head.append(s); }); }
 async function login() {
-  const {clientId} = yt.config();
-  if (!clientId) { toast('Сначала укажите OAuth Client ID в настройках.'); settings(); return; }
+  let {clientId} = yt.config();
   try {
+    // Prefer the centrally configured Web OAuth client; retain the local
+    // setting as a backwards-compatible fallback for existing installations.
+    const configResponse = await fetch('/api/auth/google/config', { cache: 'no-store' });
+    if (configResponse.ok) {
+      const config = await configResponse.json().catch(() => ({}));
+      if (config.clientId) clientId = config.clientId;
+    }
+    if (!clientId) {
+      toast('Google-вход ещё не настроен: добавьте GOOGLE_CLIENT_ID в Render.');
+      return;
+    }
     await loadGoogle();
     const client = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
