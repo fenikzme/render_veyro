@@ -70,9 +70,13 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
-      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'www.youtube.com';
-      const allowedStreamUrl = value => value.protocol === 'https:' && allowedHost(value.hostname) &&
-        (value.hostname !== 'www.youtube.com' || value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback'));
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'c.youtube.com' || host.endsWith('.c.youtube.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'www.youtube.com';
+      const allowedStreamUrl = value => {
+        if (value.protocol !== 'https:' || !allowedHost(value.hostname)) return false;
+        if (value.hostname === 'www.youtube.com') return value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback');
+        if (value.hostname === 'c.youtube.com' || value.hostname.endsWith('.c.youtube.com')) return /^\/videoplayback(?:\/|$)/i.test(value.pathname);
+        return true;
+      };
       if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
       const viaInvidiousProxy = target.hostname.endsWith('.chocolatemoo53.com') && /^\/videoplayback(?:\/|$)/i.test(target.pathname);
       const requestOrigin = viaInvidiousProxy ? target.origin : 'https://www.youtube.com';
