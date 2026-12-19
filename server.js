@@ -243,7 +243,7 @@ const server = http.createServer(async (req, res) => {
       // Buffer only video segment responses so an empty response can be retried
       // on the same egress before it reaches the browser.
       let segmentBytes = null;
-      if (/^\/videoplayback(?:\/|$)/i.test(target.pathname) && req.method === 'GET') {
+      if (target.pathname.startsWith('/videoplayback') && req.method === 'GET') {
         for (let attempt = 0; attempt < 3; attempt++) {
           segmentBytes = Buffer.from(await upstream.arrayBuffer());
           if (segmentBytes.length > 0) break;
