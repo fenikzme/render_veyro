@@ -126,7 +126,7 @@ const server = http.createServer(async (req, res) => {
       };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
-      const upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
+      let upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
       let finalUrl;
       try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
       if (!allowedStreamUrl(finalUrl)) { console.warn('[stream-relay] blocked redirect', finalUrl.hostname, finalUrl.pathname.split('/').slice(0, 3).join('/'));
