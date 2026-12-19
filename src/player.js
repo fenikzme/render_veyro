@@ -255,7 +255,7 @@ export async function mountPlayer(root, id) {
         const selected = activeUrls[0];
         diag('Источник выбран', { provider, instance: selected.instance, detail: selected.label + ' · ' + (selected.isHls ? 'HLS' : 'progressive') + ' · ' + safeUrl(selected.url) });
         if (selected.isHls && HlsCtor?.isSupported()) {
-          hls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+          hls = new HlsCtor({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
           const preferRussianAudio = () => {
             if (!hls || destroyed || !Array.isArray(hls.audioTracks)) return;
             const russianIndex = hls.audioTracks.findIndex(track => {
@@ -349,7 +349,7 @@ export async function mountPlayer(root, id) {
                 clearHls();
                 hlsQualityMode = false;
                 source.textContent = '403 · пробуем резервный HLS-источник';
-                const fallback = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+                const fallback = new HlsCtor({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
                 hls = fallback;
                 fallback.on(HlsCtor.Events.ERROR, (_retryEvent, retryData) => {
                   if (retryData?.fatal && !destroyed && hls === fallback) {
@@ -360,7 +360,7 @@ export async function mountPlayer(root, id) {
                       if (following >= 0) {
                         activeIndex = following;
                         clearHls();
-                        const nextHls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
+                        const nextHls = new HlsCtor({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
                         hls = nextHls;
                         nextHls.on(HlsCtor.Events.ERROR, (_nextEvent, nextData) => {
                           if (nextData?.fatal && !destroyed && hls === nextHls) {
@@ -474,7 +474,7 @@ export async function mountPlayer(root, id) {
     audioSelect.disabled = true;
     audioSelect.innerHTML = '<option value="-1">Аудио встроено</option>';
     if (selected.isHls && window.Hls?.isSupported()) {
-      hls = new window.Hls({ enableWorker: true, backBufferLength: 30 });
+      hls = new window.Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
       const preferRussianAudio = () => {
         if (!hls || destroyed || !Array.isArray(hls.audioTracks)) return;
         const russianIndex = hls.audioTracks.findIndex(track => {
