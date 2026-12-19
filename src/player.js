@@ -79,7 +79,8 @@ export async function mountPlayer(root, id) {
           <button class="vp-fullscreen" type="button" aria-label="На весь экран">⛶</button>
         </div>
       </div>
-      <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span></div>
+      <div class="veyro-player-status"><span>VEYRO PLAYER</span><span class="vp-source">Подготовка источника</span><button class="vp-diagnostics-toggle" type="button">Диагностика</button></div>
+      <section class="vp-diagnostics" hidden aria-label="Диагностика воспроизведения"><header><b>Диагностика плеера</b><span class="vp-diagnostics-summary">Ожидание…</span><button class="vp-diagnostics-copy" type="button">Копировать отчёт</button><button class="vp-diagnostics-close" type="button" aria-label="Закрыть">×</button></header><pre class="vp-diagnostics-log"></pre></section>
       <button class="vp-retry" type="button" hidden>Повторить подключение</button>
     </div>`;
 
@@ -100,6 +101,36 @@ export async function mountPlayer(root, id) {
   const source = root.querySelector('.vp-source');
   const retry = root.querySelector('.vp-retry');
   const controls = root.querySelector('.veyro-controls');
+  const diagnostics = root.querySelector('.vp-diagnostics');
+  const diagnosticsLog = root.querySelector('.vp-diagnostics-log');
+  const diagnosticsSummary = root.querySelector('.vp-diagnostics-summary');
+  const diagnosticsEntries = [];
+  const safeUrl = value => {
+    try { const u = new URL(value, location.href); return u.origin + u.pathname + (u.search ? '?[параметры скрыты]' : ''); }
+    catch { return String(value || '').slice(0, 180); }
+  };
+  const diag = (stage, detail = {}) => {
+    const entry = { time: new Date().toLocaleTimeString(), stage, ...detail };
+    diagnosticsEntries.push(entry);
+    if (diagnosticsEntries.length > 100) diagnosticsEntries.shift();
+    diagnosticsLog.textContent = diagnosticsEntries.map(item =>
+      '[' + item.time + '] ' + item.stage + (item.detail ? ' — ' + item.detail : '') +
+      (item.status ? ' | HTTP ' + item.status : '') +
+      (item.host ? ' | ' + item.host : '') +
+      (item.provider ? ' | ' + item.provider : '') +
+      (item.instance ? ' | ' + item.instance : '')
+    ).join('\\n');
+    diagnosticsLog.scrollTop = diagnosticsLog.scrollHeight;
+    diagnosticsSummary.textContent = stage;
+  };
+  root.querySelector('.vp-diagnostics-toggle').addEventListener('click', () => { diagnostics.hidden = !diagnostics.hidden; });
+  root.querySelector('.vp-diagnostics-close').addEventListener('click', () => { diagnostics.hidden = true; });
+  root.querySelector('.vp-diagnostics-copy').addEventListener('click', async () => {
+    const report = 'VEYRO PLAYER DIAGNOSTICS\\nVideo ID: ' + id + '\\n' + diagnosticsEntries.map(x => JSON.stringify(x)).join('\\n');
+    try { await navigator.clipboard.writeText(report); diagnosticsSummary.textContent = 'Отчёт скопирован'; }
+    catch { diagnosticsSummary.textContent = 'Не удалось скопировать'; }
+  });
+  diag('Плеер создан', { detail: 'video=' + id });
 
   const setOverlay = (heading, detail, isError = false) => {
     overlay.innerHTML = (isError ? '<b>Не удалось подключить видеопоток</b>' : '<span class="player-spinner"></span><b>' + esc(heading) + '</b>') +
@@ -160,10 +191,14 @@ export async function mountPlayer(root, id) {
     hlsQualityMode = false;
     source.textContent = 'Поиск источника';
     const failures = [];
+    diag('Поиск источников начат');
 
     for (const provider of ['piped', 'invidious']) {
+      diag('Запрос API источника', { provider });
       try {
+        const apiStarted = performance.now();
         const streams = await getStreams(provider, id);
+        diag('API источника ответил', { provider, detail: streams.length + ' поток(ов), ' + Math.round(performance.now()-apiStarted) + ' мс' });
         const hasHls = streams.some(s => /hls|mpegurl/i.test(String(s.container || '')));
         let HlsCtor = null;
         if (hasHls) {
@@ -181,7 +216,8 @@ export async function mountPlayer(root, id) {
           if (isHls) return Boolean(HlsCtor?.isSupported() || video.canPlayType('application/vnd.apple.mpegurl'));
           return true;
         });
-        if (!supported.length) throw new Error('Источник не предоставил совместимый видеопоток');
+        if (!supported.length) { diag('Нет совместимых потоков', { provider, detail: 'Получено: ' + streams.length }); throw new Error('Источник не предоставил совместимый видеопоток'); }
+        diag('Потоки отфильтрованы', { provider, detail: supported.length + ' совместимых; HLS=' + supported.filter(s => /hls|mpegurl/i.test(String(s.container || ''))).length });
         supported.sort((a, b) => {
           const qa = Number(String(a.quality).match(/\d+/)?.[0] || 0);
           const qb = Number(String(b.quality).match(/\d+/)?.[0] || 0);
@@ -199,6 +235,7 @@ export async function mountPlayer(root, id) {
         quality.disabled = activeUrls.length < 2;
         source.textContent = 'Veyro Gateway · ' + provider;
         const selected = activeUrls[0];
+        diag('Источник выбран', { provider, instance: selected.instance, detail: selected.label + ' · ' + (selected.isHls ? 'HLS' : 'progressive') + ' · ' + safeUrl(selected.url) });
         if (selected.isHls && HlsCtor?.isSupported()) {
           hls = new HlsCtor({ enableWorker: true, backBufferLength: 30 });
           const preferRussianAudio = () => {
@@ -250,7 +287,16 @@ export async function mountPlayer(root, id) {
             if (hls && hls.audioTrack >= 0) audioSelect.value = String(hls.audioTrack);
           });
           hls.on(HlsCtor.Events.MANIFEST_PARSED, () => { renderAudioOptions(); preferRussianAudio(); });
+          hls.on(HlsCtor.Events.MANIFEST_LOADING, (_event, data) => diag('HLS: загрузка manifest', { provider, instance: selected.instance, detail: safeUrl(data?.url) }));
+          hls.on(HlsCtor.Events.MANIFEST_LOADED, (_event, data) => diag('HLS: manifest получен', { provider, detail: 'уровней=' + (data?.levels?.length ?? '?') }));
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, (_event, data) => diag('HLS: manifest разобран', { provider, detail: 'уровней=' + (data?.levels?.length ?? '?') + ', аудио=' + (hls?.audioTracks?.length ?? 0) }));
+          hls.on(HlsCtor.Events.FRAG_LOADING, (_event, data) => diag('HLS: запрос фрагмента', { provider, detail: 'sn=' + (data?.frag?.sn ?? '?') + ' · ' + safeUrl(data?.frag?.url) }));
+          hls.on(HlsCtor.Events.FRAG_LOADED, (_event, data) => diag('HLS: фрагмент загружен', { provider, detail: 'sn=' + (data?.frag?.sn ?? '?') + ' · bytes=' + (data?.payload?.byteLength ?? '?') }));
           hls.on(HlsCtor.Events.ERROR, (_event, data) => {
+            let errorHost = '';
+            try { errorHost = data?.url ? new URL(data.url).hostname : ''; } catch {}
+            const errorStatus = data?.response?.code || data?.networkDetails?.status;
+            diag('HLS ошибка: ' + (data?.details || data?.type || 'unknown'), { provider, status: errorStatus, host: errorHost, detail: 'fatal=' + Boolean(data?.fatal) + ' · ' + (data?.reason || '') });
             if (data?.fatal && !destroyed) {
               source.textContent = 'Ошибка HLS-потока';
               let failedHost = '';
@@ -313,9 +359,11 @@ export async function mountPlayer(root, id) {
         updatePlayState();
         return;
       } catch (e) {
+        diag('Источник завершился ошибкой', { provider, detail: e.message || 'ошибка' });
         failures.push(provider + ': ' + (e.message || 'ошибка'));
       }
     }
+    diag('Все источники не сработали', { detail: failures.join(' · ') });
     source.textContent = 'Нет доступного источника';
     setOverlay('Серверные источники не отдали поток',
       failures.join(' · ') || 'Попробуйте повторить подключение позже.', true);
@@ -333,6 +381,7 @@ export async function mountPlayer(root, id) {
   video.addEventListener('waiting', () => { if (!destroyed) source.textContent = 'Буферизация…'; });
   video.addEventListener('playing', () => { source.textContent = 'Воспроизводится через Veyro'; });
   video.addEventListener('error', () => {
+    diag('HTMLVideoElement error', { detail: 'code=' + (video.error?.code ?? '?') + ' · message=' + (video.error?.message || '') });
     if (!destroyed && video.currentSrc) {
       source.textContent = 'Ошибка потока';
       setOverlay('Поток оборвался или не поддерживается браузером',
