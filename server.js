@@ -63,6 +63,10 @@ const server = http.createServer(async (req, res) => {
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
             container: s.container || s.format || s.type || s.mimeType || 'video'
           }));
+          // Current Invidious instances may expose HLS but no muxed formatStreams.
+          if (provider === 'invidious' && !streams.length && safeHttps(data.hlsUrl)) {
+            streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS' });
+          }
           if (streams.length) return send(res, 200, { provider, streams });
         } catch {}
       }
