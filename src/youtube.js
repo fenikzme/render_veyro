@@ -8,6 +8,7 @@ export const isSignedIn = () => Boolean(identityToken || token);
 export const hasYouTubeAccess = () => Boolean(token);
 export const getAccessToken = () => token || identityToken;
 export const getYouTubeAccessToken = () => token;
+export const getIdentityAccessToken = () => identityToken;
 
 async function request(path, params = {}, { method = 'GET', body, auth = false } = {}) {
   const url = new URL(`${BASE}/${path}`, window.location.origin);
