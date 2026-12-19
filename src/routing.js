@@ -1,2 +1,2 @@
-// Veyro routes metadata through its own API gateway and tries alternative public stream providers.
-export function routingStatus(){return{available:true,mode:'multi-source-player',message:'Метаданные YouTube идут через серверный шлюз Veyro. Плеер по очереди проверяет Invidious и Piped, затем использует YouTube как резервный вариант.'};}
+// Veyro routes compatible video streams through its Render-hosted media gateway.
+export function routingStatus(){return{available:true,mode:'render-media-gateway',message:'Видеопотоки запрашиваются сервером Render и передаются браузеру через /api/stream. Если OUTBOUND_PROXY_URL настроен, исходящий запрос Render проходит через него.'};}
