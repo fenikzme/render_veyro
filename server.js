@@ -49,6 +49,16 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), vpnAvailable: Boolean(proxyDispatcher), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
+    if (url.pathname === '/api/route-check') {
+      if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
+      const route = url.searchParams.get('route') === 'proxy' ? 'proxy' : 'direct';
+      if (route === 'proxy' && !proxyDispatcher) return send(res, 503, { ok: false, route, error: 'Серверный узел не настроен.' });
+      const probe = await routedFetch('https://api.ipify.org?format=json', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) }, req, url);
+      if (!probe.ok) return send(res, 502, { ok: false, route, error: 'Узел не ответил: HTTP ' + probe.status });
+      const result = await probe.json().catch(() => ({}));
+      if (!result.ip) return send(res, 502, { ok: false, route, error: 'Не удалось определить внешний IP узла.' });
+      return send(res, 200, { ok: true, route, ip: result.ip });
+    }
     if (url.pathname === '/api/stream') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { message: 'Method not allowed.' } });
       const raw = url.searchParams.get('url');
