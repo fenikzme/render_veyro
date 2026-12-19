@@ -229,8 +229,12 @@ const server = http.createServer(async (req, res) => {
         'Content-Type': upstreamType,
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
-        'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes'
+        'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+        'X-Veyro-Upstream-Host': finalUrl.hostname,
+        'X-Veyro-Upstream-Status': String(upstream.status)
       };
+      const upstreamLength = upstream.headers.get('content-length');
+      if (upstreamLength !== null) responseHeaders['X-Veyro-Upstream-Length'] = upstreamLength;
       for (const name of ['content-length','content-range']) {
         const value = upstream.headers.get(name);
         if (value) responseHeaders[name] = value;
