@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: veyro
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/proxy-status
+    envVars:
+      - key: YOUTUBE_API_KEY
+        sync: false
