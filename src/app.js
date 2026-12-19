@@ -50,14 +50,14 @@ function cards(videos) {
 function apiSetupPrompt() { return '<div class="setup-banner"><div class="setup-icon">◉</div><div><b>Подключение YouTube Data API</b><p>Добавьте YOUTUBE_API_KEY в переменные окружения сервиса Render. Veyro не показывает вымышленные карточки.</p></div><button data-page="settings">Настроить →</button></div>'; }
 async function loadHome() { setPage('home'); loading(); try { content.innerHTML = cards(await yt.popular($('#region').value)); } catch (e) { error(e); content.innerHTML = apiSetupPrompt(); } }
 async function doSearch(q, token) { if (!q.trim()) return; searchText = q; setPage('search', 'Результаты: ' + q); loading(); try { const r = await yt.search(q, token); nextPage = r.next; content.innerHTML = cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : ''); } catch (e) { error(e); content.innerHTML = ''; } }
-async function openVideo(id) { setPage('watch'); loading(); try { activeVideo = await yt.video(id); if (!activeVideo) throw new Error('Видео не найдено или недоступно.'); renderWatch(); } catch (e) { error(e); } }
+async function openVideo(id) { history.replaceState({v:id}, '', '/?v=' + encodeURIComponent(id)); setPage('watch'); loading(); try { activeVideo = await yt.video(id); if (!activeVideo) throw new Error('Видео не найдено или недоступно.'); renderWatch(); } catch (e) { error(e); } }
 function renderWatch() {
   const v = activeVideo;
   content.innerHTML = '<section class="watch-layout"><div class="player-wrap" id="veyroPlayer"></div><h2 class="watch-title">' + esc(v.title) + '</h2><div class="watch-channel-row"><button class="channel-avatar large" data-channel="' + esc(v.channelId) + '">' + esc((v.channelTitle || 'Y')[0].toUpperCase()) + '</button><div class="watch-channel"><b>' + esc(v.channelTitle) + '</b><span>Канал YouTube</span></div><button class="subscribe-btn" id="subscribeBtn">Подписаться</button></div><div class="watch-actions" aria-label="Действия с видео"><button id="likeBtn" type="button"><span>♡</span> Нравится</button><button id="shareBtn" type="button"><span>↗</span> Поделиться</button><button id="saveBtn" type="button"><span>▱</span> ' + (saved.has(v.id) ? 'Сохранено' : 'Сохранить') + '</button><button id="downloadBtn" type="button"><span>↓</span> Скачать</button><button id="playlistBtn" type="button"><span>☷</span> В плейлист</button></div><div id="playlistChooser"></div><div class="description-box"><b>Описание</b><p>' + compact(v.views) + ' просмотров · ' + ago(v.publishedAt) + '</p><p>' + esc(v.description) + '</p></div></section>';
   mountPlayer($('#veyroPlayer'), v.id).catch(e => error(e));
   $('#subscribeBtn').onclick = async () => { if (!yt.isSignedIn()) return login(); try { await yt.subscribe(v.channelId); toast('Подписка оформлена через YouTube.'); } catch (e) { toast(e.message); } };
   $('#likeBtn').onclick = async () => { if (!yt.isSignedIn()) return login(); try { await yt.like(v.id); toast('Оценка отправлена в YouTube.'); } catch (e) { toast(e.message); } };
-  $('#shareBtn').onclick = async () => { const link = 'https://www.youtube.com/watch?v=' + v.id; try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована.'); } catch { window.prompt('Ссылка на YouTube', link); } };
+  $('#shareBtn').onclick = async () => { const link = location.origin + '/?v=' + encodeURIComponent(v.id); try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована.'); } catch { window.prompt('Ссылка на YouTube', link); } };
   $('#saveBtn').onclick = () => toggleSaved(v.id);
   bindDownloadButton($('#downloadBtn'), 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.id), e => toast(e.message || 'Не удалось подключить загрузчик.'));
   $('#playlistBtn').onclick = renderPlaylistChooser;
@@ -131,6 +131,8 @@ $('#searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch(
 $('#region').addEventListener('change', loadHome);
 $('#loginBtn').onclick = login;
 checkVpnAvailability();
+const initialVideo = new URLSearchParams(location.search).get('v');
+if (initialVideo && /^[a-zA-Z0-9_-]{11}$/.test(initialVideo)) openVideo(initialVideo);
 $('#notifications').onclick = () => toast('Уведомления пока не подключены.');
 $('#menuToggle').onclick = () => $('#sidebar').classList.toggle('collapsed');
-loadHome();
+if (!initialVideo || !/^[a-zA-Z0-9_-]{11}$/.test(initialVideo)) loadHome();
