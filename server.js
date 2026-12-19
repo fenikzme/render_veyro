@@ -34,9 +34,10 @@ const server = http.createServer(async (req, res) => {
       const getJson = async (target, ms=9000) => { const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('Upstream HTTP ' + r.status); return r.json(); };
       const instances = [];
       let lastError = 'No candidate instances found.';
+      const failures = [];
       if (provider === 'invidious') {
         // Known public instance with a working API and HLS endpoint; keep it as a fallback if the directory is unreachable.
-        instances.push('https://yt.chocolatemoo53.com');
+        instances.push('https://yt.chocolatemoo53.com', 'https://inv.nadeko.net', 'https://invidious.nerdvpn.de', 'https://invidious.privacyredirect.com');
         if (process.env.INVIDIOUS_INSTANCES) instances.push(...process.env.INVIDIOUS_INSTANCES.split(','));
         try {
           const list = await getJson('https://api.invidious.io/instances.json?sort_by=health', 7000);
@@ -46,6 +47,7 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       } else {
+        instances.push('https://pipedapi.adminforge.de', 'https://pipedapi.privacyredirect.com', 'https://pipedapi.in.projectsegfau.lt');
         if (process.env.PIPED_INSTANCES) instances.push(...process.env.PIPED_INSTANCES.split(','));
         try {
           const list = await getJson('https://piped-instances.kavin.rocks/', 7000);
@@ -61,7 +63,7 @@ const server = http.createServer(async (req, res) => {
           const data = provider === 'invidious'
             ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
-          const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
+          const raw = provider === 'invidious' ? [...(data.formatStreams || []), ...(data.adaptiveFormats || [])] : (data.videoStreams || []).filter(s => !s.videoOnly);
           const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
             provider, url: s.url, quality: s.qualityLabel || s.quality || s.resolution || 'Авто',
             container: s.container || s.format || s.type || s.mimeType || 'video'
@@ -71,8 +73,10 @@ const server = http.createServer(async (req, res) => {
             streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS' });
           }
           if (streams.length) return send(res, 200, { provider, streams });
-        } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); }
+        } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); failures.push(lastError); }
       }
+      const diagnostic = { provider, candidates: bases, failures, lastError };
+      if (url.searchParams.get('debug') === '1') return send(res, 200, { ok: false, ...diagnostic });
       return send(res, 502, { error: { message: 'Нет доступного потока от ' + provider + '.', detail: lastError } });
     }
     if (url.pathname === '/api/image') {
@@ -81,8 +85,11 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 2048) return send(res, 400, { error: { message: 'Image URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid image URL.' } }); }
-      const imageHosts = new Set(['i.ytimg.com', 'img.youtube.com', 'yt3.ggpht.com']);
-      if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || /^\/(vi|vi_webp|an_webp|a)\//.test(target.pathname) === false) {
+      const imageHosts = new Set(['i.ytimg.com', 'img.youtube.com', 'yt3.ggpht.com', 'yt3.googleusercontent.com']);
+      const videoThumbPath = /^\/(vi|vi_webp|an_webp|a|sb)\//.test(target.pathname);
+      const channelImagePath = target.hostname === 'yt3.ggpht.com' || target.hostname === 'yt3.googleusercontent.com';
+      const safeImagePath = !target.pathname.includes('..') && !/%2f|%5c/i.test(target.pathname) && target.pathname.length < 1024;
+      if (target.protocol !== 'https:' || !imageHosts.has(target.hostname) || !safeImagePath || (!videoThumbPath && !channelImagePath)) {
         return send(res, 403, { error: { message: 'Image host or path is not allowed.' } });
       }
       const upstream = await fetch(target, { headers: { Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' }, signal: AbortSignal.timeout(12000) });
