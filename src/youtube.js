@@ -7,7 +7,7 @@ let identityToken = null;
 export const config = () => ({ clientId: localStorage.getItem('veyro:clientId') || '' });
 export const setToken = (value, scopes = '') => {
   token = value || null;
-  tokenScopes = new Set(token ? String(scopes || '').split(/\\s+/).filter(Boolean) : []);
+  tokenScopes = new Set(token ? String(scopes || '').split(/\s+/).filter(Boolean) : []);
 };
 export const setIdentityToken = value => { identityToken = value || null; };
 export const isSignedIn = () => Boolean(identityToken || token);
