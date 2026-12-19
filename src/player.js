@@ -171,8 +171,10 @@ export async function mountPlayer(root, id) {
           const type = String(s.container || '').toLowerCase();
           const label = String(s.quality || '');
           const isHls = /hls|mpegurl/.test(type);
-          // Keep actual video resolutions and HLS sources only. Providers may
-          // mix in LBRY/download entries which are not selectable qualities.
+          // Exclude provider-specific LBRY entries: they are not reliable
+          // selectable resolutions in the browser player.
+          if (/lbry/i.test(label)) return false;
+          // Keep actual video resolutions and ordinary HLS sources only.
           if (!isHls && !/\b\d{3,4}p\b/i.test(label)) return false;
           if (isHls) return Boolean(HlsCtor?.isSupported() || video.canPlayType('application/vnd.apple.mpegurl'));
           return true;
