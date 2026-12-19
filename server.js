@@ -22,23 +22,24 @@ if (OUTBOUND_PROXY_URL) {
   proxyDispatcher = new ProxyAgent(OUTBOUND_PROXY_URL);
 }
 function wantsProxy(req, url) {
-  const requested = req.headers['x-veyro-route'] === 'proxy' || url?.searchParams?.get('route') === 'proxy';
+  const route = req.headers['x-veyro-route'] || url?.searchParams?.get('route');
   // Never send YouTube OAuth bearer tokens or API-key requests through an untrusted public relay.
   if (url?.pathname?.startsWith('/api/youtube/') || url?.pathname === '/api/image') return false;
-  // Invidious HLS manifests and their signed media segments are tied to the
-  // outbound IP that created the URL. Keep player API requests and every
-  // subsequent stream-relay request on the same configured proxy egress;
-  // direct-first fallback can silently change IP and invalidate signatures.
+  // Keep the API lookup and every signed HLS segment on the same selected
+  // egress. An explicit direct route must be respected; otherwise the media
+  // gateway defaults to the configured proxy when one is available.
+  if (route === 'direct') return false;
+  if (route === 'proxy') return true;
   const mediaRequest = url?.pathname?.startsWith('/api/player/') || url?.pathname === '/api/stream';
-  if (mediaRequest && proxyDispatcher) return true;
-  return requested;
+  return Boolean(mediaRequest && proxyDispatcher);
 }
 async function routedFetch(target, init, req, url) {
   const useProxy = wantsProxy(req, url);
   if (useProxy && !proxyDispatcher) throw new Error('Встроенный VPN недоступен: серверный узел не настроен.');
   if (useProxy) return undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
 
-  const canFallback = Boolean(proxyDispatcher) &&
+  const explicitDirect = req.headers['x-veyro-route'] === 'direct' || url?.searchParams?.get('route') === 'direct';
+  const canFallback = Boolean(proxyDispatcher) && !explicitDirect &&
     (url?.pathname?.startsWith('/api/player/') || url?.pathname === '/api/stream');
   try {
     const direct = await undiciFetch(target, { ...init, dispatcher: directDispatcher });
@@ -149,7 +150,9 @@ const server = http.createServer(async (req, res) => {
       const isHlsManifest = /mpegurl/i.test(upstreamType) || /\.m3u8(?:$|\?)/i.test(finalUrl.pathname);
       if (isHlsManifest && req.method !== 'HEAD') {
         const manifest = await upstream.text();
-        const routeSuffix = wantsProxy(req, url) ? '&route=proxy' : '';
+        const selectedRoute = req.headers['x-veyro-route'] || url.searchParams.get('route');
+        const routeSuffix = selectedRoute === 'direct' ? '&route=direct' :
+          (wantsProxy(req, url) ? '&route=proxy' : '');
         // Invidious HLS playlists point directly at GoogleVideo. Their URLs
         // are signed for the Invidious instance's egress IP; fetch them via
         // that same instance's /videoplayback proxy to avoid HTTP 403.
@@ -188,23 +191,6 @@ const server = http.createServer(async (req, res) => {
               const localPlaylist = new URL(resolved.pathname + resolved.search, manifestProxyOrigin);
               localPlaylist.searchParams.set('local', 'true');
               resolved = localPlaylist;
-            }
-            // Invidious may redirect an HLS playlist request from its public
-            // API hostname to a Companion host. The playlist can still contain
-            // segment URLs pointing at the original hostname; following those
-            // URLs causes a second redirect and can produce HTTP 403. Pin every
-            // local /videoplayback segment to the host that actually served this
-            // playlist (manifestProxyOrigin), keeping the signed URL unchanged.
-            if (resolved.protocol === 'https:' &&
-                isInvidiousHost(resolved.hostname) &&
-                /^\/videoplayback(?:\/|$)/i.test(resolved.pathname)) {
-              try {
-                const actualPlaylistHost = new URL(manifestProxyOrigin);
-                if (isInvidiousHost(actualPlaylistHost.hostname) &&
-                    actualPlaylistHost.hostname !== resolved.hostname) {
-                  resolved = new URL(resolved.pathname + resolved.search, actualPlaylistHost.origin);
-                }
-              } catch {}
             }
             if (resolved.protocol === 'https:' &&
                 (resolved.hostname === 'googlevideo.com' || resolved.hostname.endsWith('.googlevideo.com') ||
