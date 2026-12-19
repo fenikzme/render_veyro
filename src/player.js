@@ -205,7 +205,7 @@ export async function mountPlayer(root, id) {
     const failures = [];
     diag('Поиск источников начат');
 
-    for (const provider of ['piped', 'invidious']) {
+    for (const provider of ['invidious', 'piped']) {
       diag('Запрос API источника', { provider });
       try {
         const apiStarted = performance.now();
