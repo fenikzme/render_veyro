@@ -73,14 +73,14 @@ const server = http.createServer(async (req, res) => {
       const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'www.youtube.com';
       const allowedStreamUrl = value => value.protocol === 'https:' && allowedHost(value.hostname) &&
         (value.hostname !== 'www.youtube.com' || value.pathname.startsWith('/api/manifest/') || value.pathname.startsWith('/videoplayback'));
-      if (!allowedStreamUrl(target)) return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } });
+      if (!allowedStreamUrl(target)) { console.warn('[stream-relay] blocked target', target.hostname, target.pathname.split('/').slice(0, 3).join('/')); return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } }); }
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
       const upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
       let finalUrl;
       try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
-      if (!allowedStreamUrl(finalUrl)) {
+      if (!allowedStreamUrl(finalUrl)) { console.warn('[stream-relay] blocked redirect', finalUrl.hostname, finalUrl.pathname.split('/').slice(0, 3).join('/'));
         await upstream.body?.cancel();
         return send(res, 502, { error: { message: 'Stream redirected to an untrusted host.' } });
       }
@@ -175,7 +175,7 @@ const server = http.createServer(async (req, res) => {
       for (const base of bases) {
         try {
           const data = provider === 'invidious'
-            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=false', 10000)
+            ? await getJson(base + '/api/v1/videos/' + encodeURIComponent(id) + '?local=true', 10000)
             : await getJson(base + '/streams/' + encodeURIComponent(id), 10000);
           const raw = provider === 'invidious' ? (data.formatStreams || []) : (data.videoStreams || []).filter(s => !s.videoOnly);
           const streams = raw.filter(s => safeHttps(s.url)).map(s => ({
