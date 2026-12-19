@@ -65,19 +65,19 @@ function renderWatch() {
       return '<button class="recommendation-card" data-video="' + esc(item.id) + '"><img loading="lazy" src="' + esc(imageUrl(thumb)) + '" alt=""><span><b>' + esc(item.title) + '</b><small>' + esc(item.channelTitle || 'YouTube') + (item.views ? ' · ' + compact(item.views) + ' просмотров' : '') + '</small></span></button>';
     }).join('') : '<p class="recommendation-empty">Пока нет рекомендаций.</p>';
   }).catch(() => { const target = $('#watchRecommendations'); if (target) target.innerHTML = '<p class="recommendation-empty">Не удалось загрузить рекомендации.</p>'; });
-  $('#subscribeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { await authorizeYouTube(); await yt.subscribe(v.channelId); toast('Подписка оформлена через YouTube.'); } catch (e) { toast(e.message); } };
-  $('#likeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { await authorizeYouTube(); await yt.like(v.id); toast('Оценка отправлена в YouTube.'); } catch (e) { toast(e.message); } };
+  $('#subscribeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { if (!await authorizeYouTube(true)) return; await yt.subscribe(v.channelId); toast('Подписка оформлена через YouTube.'); } catch (e) { toast(e.message); } };
+  $('#likeBtn').onclick = async () => { if (!yt.isSignedIn()) { await login(); return; } try { if (!await authorizeYouTube(true)) return; await yt.like(v.id); toast('Оценка отправлена в YouTube.'); } catch (e) { toast(e.message); } };
   $('#shareBtn').onclick = async () => { const link = location.origin + '/?v=' + encodeURIComponent(v.id); try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована.'); } catch { window.prompt('Ссылка на YouTube', link); } };
   $('#saveBtn').onclick = () => toggleSaved(v.id);
   bindDownloadButton($('#downloadBtn'), 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.id), e => toast(e.message || 'Не удалось подключить загрузчик.'));
   $('#playlistBtn').onclick = renderPlaylistChooser;
 }
 function toggleSaved(id) { if (saved.has(id)) saved.delete(id); else saved.add(id); localStorage.setItem('veyro:saved', JSON.stringify([...saved])); if (activeVideo?.id === id && $('#saveBtn')) $('#saveBtn').innerHTML = '<span>▱</span> ' + (saved.has(id) ? 'Сохранено' : 'Сохранить'); toast(saved.has(id) ? 'Сохранено в Veyro' : 'Удалено из сохранённого'); }
-async function renderPlaylistChooser() { const el = $('#playlistChooser'); if (!yt.isSignedIn()) { el.innerHTML = '<div class="inline-panel">Войдите через Google, чтобы добавлять видео в плейлисты YouTube.</div>'; return; } el.innerHTML = '<div class="inline-panel">Запрашиваем доступ к плейлистам…</div>'; try { await authorizeYouTube(); playlistsCache = await yt.playlists(); el.innerHTML = '<div class="inline-panel"><b>Добавить в плейлист YouTube</b>' + (playlistsCache.map(p => '<button data-add-playlist="' + esc(p.id) + '">' + esc(p.title) + ' <span>Добавить</span></button>').join('') || '<p>Плейлисты не найдены.</p>') + '</div>'; } catch (e) { el.textContent = e.message; } }
-async function openChannel(id) { if (!id) return; setPage('channel'); loading(); try { activeChannel = await yt.channel(id); if (!activeChannel) throw new Error('Канал не найден.'); const videos = activeChannel.uploads ? await yt.uploads(activeChannel.uploads) : []; title.textContent = activeChannel.title; content.innerHTML = '<div class="channel-banner"></div><div class="channel-header"><div class="channel-avatar xl">' + esc(activeChannel.title[0] || 'Y') + '</div><div><h2>' + esc(activeChannel.title) + '</h2><p>' + esc(activeChannel.customUrl || 'Канал YouTube') + ' · ' + compact(activeChannel.statistics?.subscriberCount) + ' подписчиков</p></div><button class="subscribe-btn" id="channelSubscribe">Подписаться</button></div><p class="channel-description">' + esc(activeChannel.description) + '</p><div class="section-label">Видео канала</div>' + cards(videos); $('#channelSubscribe').onclick = async () => { if (!yt.isSignedIn()) return login(); try { await yt.subscribe(id); toast('Подписка оформлена.'); } catch (e) { toast(e.message); } }; } catch (e) { error(e); } }
+async function renderPlaylistChooser() { const el = $('#playlistChooser'); if (!yt.isSignedIn()) { el.innerHTML = '<div class="inline-panel">Войдите через Google, чтобы добавлять видео в плейлисты YouTube.</div>'; return; } el.innerHTML = '<div class="inline-panel">Запрашиваем доступ к плейлистам…</div>'; try { if (!await authorizeYouTube(false)) return; playlistsCache = await yt.playlists(); el.innerHTML = '<div class="inline-panel"><b>Добавить в плейлист YouTube</b>' + (playlistsCache.map(p => '<button data-add-playlist="' + esc(p.id) + '">' + esc(p.title) + ' <span>Добавить</span></button>').join('') || '<p>Плейлисты не найдены.</p>') + '</div>'; } catch (e) { el.textContent = e.message; } }
+async function openChannel(id) { if (!id) return; setPage('channel'); loading(); try { activeChannel = await yt.channel(id); if (!activeChannel) throw new Error('Канал не найден.'); const videos = activeChannel.uploads ? await yt.uploads(activeChannel.uploads) : []; title.textContent = activeChannel.title; content.innerHTML = '<div class="channel-banner"></div><div class="channel-header"><div class="channel-avatar xl">' + esc(activeChannel.title[0] || 'Y') + '</div><div><h2>' + esc(activeChannel.title) + '</h2><p>' + esc(activeChannel.customUrl || 'Канал YouTube') + ' · ' + compact(activeChannel.statistics?.subscriberCount) + ' подписчиков</p></div><button class="subscribe-btn" id="channelSubscribe">Подписаться</button></div><p class="channel-description">' + esc(activeChannel.description) + '</p><div class="section-label">Видео канала</div>' + cards(videos); $('#channelSubscribe').onclick = async () => { if (!yt.isSignedIn()) return login(); try { if (!await authorizeYouTube(true)) return; await yt.subscribe(id); toast('Подписка оформлена.'); } catch (e) { toast(e.message); } }; } catch (e) { error(e); } }
 async function loadSaved() { setPage('saved'); loading(); try { const rows = await Promise.all([...saved].map(id => yt.video(id))); content.innerHTML = cards(rows.filter(Boolean)); } catch (e) { error(e); } }
-async function loadSubscriptions() { setPage('subscriptions'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">♙</div><h3>Ваши подписки на YouTube</h3><p>Подключите Google-аккаунт, чтобы увидеть свои каналы.</p><button class="login-btn" id="connectBtn">Подключить аккаунт</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { await authorizeYouTube(); subsCache = await yt.subscriptions(); const lists = await Promise.all(subsCache.slice(0,8).map(async c => { const d = await yt.channel(c.id); return d?.uploads ? yt.uploads(d.uploads) : []; })); content.innerHTML = cards(lists.flat().slice(0,24)); } catch (e) { error(e); } }
-async function loadPlaylists() { setPage('playlists'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">☷</div><h3>Плейлисты YouTube</h3><p>Войдите, чтобы просматривать свои плейлисты.</p><button class="login-btn" id="connectBtn">Войти через Google</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { await authorizeYouTube(); playlistsCache = await yt.playlists(); content.innerHTML = '<div class="playlist-list">' + playlistsCache.map(p => '<div class="playlist-row"><img src="' + esc(imageUrl(p.thumbnails?.at(-1)?.url || '')) + '" alt=""><span><b>' + esc(p.title) + '</b><small>Плейлист YouTube</small></span></div>').join('') + '</div>'; } catch (e) { error(e); } }
+async function loadSubscriptions() { setPage('subscriptions'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">♙</div><h3>Ваши подписки на YouTube</h3><p>Подключите Google-аккаунт, чтобы увидеть свои каналы.</p><button class="login-btn" id="connectBtn">Подключить аккаунт</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { if (!await authorizeYouTube(false)) return; subsCache = await yt.subscriptions(); const lists = await Promise.all(subsCache.slice(0,8).map(async c => { const d = await yt.channel(c.id); return d?.uploads ? yt.uploads(d.uploads) : []; })); content.innerHTML = cards(lists.flat().slice(0,24)); } catch (e) { error(e); } }
+async function loadPlaylists() { setPage('playlists'); if (!yt.isSignedIn()) { content.innerHTML = '<div class="empty-state"><div class="empty-icon">☷</div><h3>Плейлисты YouTube</h3><p>Войдите, чтобы просматривать свои плейлисты.</p><button class="login-btn" id="connectBtn">Войти через Google</button></div>'; $('#connectBtn').onclick = login; return; } loading(); try { if (!await authorizeYouTube(false)) return; playlistsCache = await yt.playlists(); content.innerHTML = '<div class="playlist-list">' + playlistsCache.map(p => '<div class="playlist-row"><img src="' + esc(imageUrl(p.thumbnails?.at(-1)?.url || '')) + '" alt=""><span><b>' + esc(p.title) + '</b><small>Плейлист YouTube</small></span></div>').join('') + '</div>'; } catch (e) { error(e); } }
 async function settings() {
   setPage('settings');
   const route = routingStatus(), dl = downloadStatus(), c = yt.config();
@@ -147,23 +147,30 @@ async function login() {
     client.requestAccessToken({ prompt: 'select_account' });
   } catch (e) { toast(e.message); }
 }
-async function authorizeYouTube() {
+async function authorizeYouTube(write = false) {
   if (!yt.isSignedIn()) { await login(); return false; }
-  if (yt.hasYouTubeAccess()) return true;
+  if (yt.hasYouTubeAccess(write)) return true;
   await loadGoogle();
   let {clientId} = yt.config();
   try { const configResponse = await fetch('/api/auth/google/config', {cache: 'no-store'}); if (configResponse.ok) { const config = await configResponse.json().catch(() => ({})); if (config.clientId) clientId = config.clientId; } } catch {}
   if (!clientId) throw new Error('Google OAuth Client ID не настроен.');
+  const requiredScope = write ? yt.YOUTUBE_WRITE_SCOPE : yt.YOUTUBE_READ_SCOPE;
   return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: clientId,
-      scope: 'https://www.googleapis.com/auth/youtube.force-ssl',
+      scope: requiredScope,
+      include_granted_scopes: true,
       callback: response => {
         if (!response.access_token) {
           reject(new Error(response.error_description || 'Не удалось получить доступ к YouTube.'));
           return;
         }
-        yt.setToken(response.access_token);
+        const grantedScopes = response.scope || requiredScope;
+        yt.setToken(response.access_token, grantedScopes);
+        if (!yt.hasYouTubeAccess(write)) {
+          reject(new Error('Google не выдал запрошенное разрешение YouTube.'));
+          return;
+        }
         resolve(true);
       },
       error_callback: error => reject(new Error(error?.message || 'Не удалось открыть окно доступа YouTube.'))
@@ -276,7 +283,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.channel) { openChannel(b.dataset.channel); return; }
   if (b.dataset.save) { toggleSaved(b.dataset.save); return; }
   if (b.dataset.topic) { $('#searchInput').value = b.dataset.topic; doSearch(b.dataset.topic); return; }
-  if (b.dataset.addPlaylist) { try { await authorizeYouTube(); await yt.addToPlaylist(b.dataset.addPlaylist, activeVideo.id); toast('Видео добавлено в плейлист.'); $('#playlistChooser').innerHTML = ''; } catch (e) { toast(e.message); } return; }
+  if (b.dataset.addPlaylist) { try { if (!await authorizeYouTube(true)) return; await yt.addToPlaylist(b.dataset.addPlaylist, activeVideo.id); toast('Видео добавлено в плейлист.'); $('#playlistChooser').innerHTML = ''; } catch (e) { toast(e.message); } return; }
   if (b.id === 'loadMore' && nextPage) { const old = content.querySelector('.video-grid')?.outerHTML || ''; try { const r = await yt.search(searchText,nextPage); nextPage = r.next; content.innerHTML = old + cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : ''); } catch (e) { error(e); } }
 });
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch($('#searchInput').value); });
