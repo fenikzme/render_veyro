@@ -125,12 +125,12 @@ const server = http.createServer(async (req, res) => {
       if (!upstream.ok) {
         const errorBody = await upstream.clone().text().catch(() => '');
         // Log only host/path and a short response excerpt; never log signed query strings.
-        console.warn('[stream-relay] upstream rejected media request', {
+        console.warn('[stream-relay] upstream rejected media request ' + JSON.stringify({
           status: upstream.status,
           host: finalUrl.hostname,
           path: finalUrl.pathname.slice(0, 180),
           body: errorBody.replace(/\\s+/g, ' ').slice(0, 180)
-        });
+        }));
         res.setHeader('X-Veyro-Upstream-Status', String(upstream.status));
         res.setHeader('X-Veyro-Upstream-Host', finalUrl.hostname);
       }
