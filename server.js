@@ -70,15 +70,17 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 8192) return send(res, 400, { error: { message: 'Stream URL is missing or too long.' } });
       let target;
       try { target = new URL(raw); } catch { return send(res, 400, { error: { message: 'Invalid stream URL.' } }); }
-      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com');
-      if (target.protocol !== 'https:' || !allowedHost(target.hostname)) return send(res, 403, { error: { message: 'Stream host is not allowed.' } });
+      const allowedHost = host => host === 'googlevideo.com' || host.endsWith('.googlevideo.com') || host === 'proxy.piped.private.coffee' || host === 'player.odycdn.com' || host === 'yt.chocolatemoo53.com' || host.endsWith('.chocolatemoo53.com') || host === 'www.youtube.com';
+      const allowedStreamUrl = value => value.protocol === 'https:' && allowedHost(value.hostname) &&
+        (value.hostname !== 'www.youtube.com' || value.pathname.startsWith('/api/manifest/'));
+      if (!allowedStreamUrl(target)) return send(res, 403, { error: { message: 'Stream host or path is not allowed.' } });
       const headers = { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0', 'Accept': '*/*' };
       if (req.headers.range) headers.Range = req.headers.range;
       if (req.headers['if-range']) headers['If-Range'] = req.headers['if-range'];
       const upstream = await routedFetch(target, { method: req.method, headers, redirect: 'follow' }, req, url);
       let finalUrl;
       try { finalUrl = new URL(upstream.url); } catch { return send(res, 502, { error: { message: 'Invalid upstream stream response.' } }); }
-      if (!allowedHost(finalUrl.hostname) || finalUrl.protocol !== 'https:') {
+      if (!allowedStreamUrl(finalUrl)) {
         await upstream.body?.cancel();
         return send(res, 502, { error: { message: 'Stream redirected to an untrusted host.' } });
       }
@@ -90,7 +92,7 @@ const server = http.createServer(async (req, res) => {
         const relay = value => {
           try {
             const resolved = new URL(value, finalUrl);
-            if (resolved.protocol !== 'https:' || !allowedHost(resolved.hostname)) return value;
+            if (!allowedStreamUrl(resolved)) return value;
             return '/api/stream?url=' + encodeURIComponent(resolved.href) + routeSuffix;
           } catch { return value; }
         };
