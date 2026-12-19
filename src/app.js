@@ -432,7 +432,10 @@ document.addEventListener('click', async e => {
       nextPage = r.next;
       content.innerHTML = old + cards(r.items) + (nextPage ? '<button class="load-more" id="loadMore">Показать ещё</button>' : '');
     } catch (e) {
-      if (requestVersion === pageVersion) error(e);
+      if (requestVersion === pageVersion) {
+        b.disabled = false;
+        error(e);
+      }
     }
   }
 });
