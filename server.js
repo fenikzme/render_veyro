@@ -87,7 +87,7 @@ const server = http.createServer(async (req, res) => {
               const type = api.headers.get('content-type') || '';
               if (!api.ok || !type.includes('json')) { await api.body?.cancel(); continue; }
               const data = await api.json();
-              const stream = (data.videoStreams || data.formatStreams || []).find(item => item && item.url && !item.videoOnly) || (data.hlsUrl ? { url: data.hlsUrl } : null);
+              const stream = (data.videoStreams || data.formatStreams || []).find(item => item && item.url && !item.videoOnly && !/lbry/i.test(String(item.quality || item.qualityLabel || item.container || ''))) || (data.hlsUrl ? { url: data.hlsUrl } : null);
               streamCount = (data.videoStreams || data.formatStreams || []).length || (data.hlsUrl ? 1 : 0);
               if (!stream?.url) continue;
               const media = await undiciFetch(stream.url, { dispatcher, method: 'GET', headers: { Range: 'bytes=0-0', Accept: '*/*' }, signal: AbortSignal.timeout(6000) });
