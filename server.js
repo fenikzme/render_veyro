@@ -30,7 +30,23 @@ function wantsProxy(req, url) {
 async function routedFetch(target, init, req, url) {
   const useProxy = wantsProxy(req, url);
   if (useProxy && !proxyDispatcher) throw new Error('Встроенный VPN недоступен: серверный узел не настроен.');
-  return undiciFetch(target, { ...init, dispatcher: useProxy ? proxyDispatcher : directDispatcher });
+  if (useProxy) return undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
+
+  const canFallback = Boolean(proxyDispatcher) &&
+    (url?.pathname?.startsWith('/api/player/') || url?.pathname === '/api/stream');
+  try {
+    const direct = await undiciFetch(target, { ...init, dispatcher: directDispatcher });
+    if (!canFallback || direct.ok || (direct.status < 500 && direct.status !== 403 && direct.status !== 429)) return direct;
+    console.warn('[media-route] direct upstream rejected request; retrying through proxy ' +
+      JSON.stringify({ path: url.pathname, status: direct.status }));
+    if (direct.body) await direct.body.cancel().catch(() => {});
+    return await undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
+  } catch (error) {
+    if (!canFallback) throw error;
+    console.warn('[media-route] direct fetch failed; retrying through proxy ' +
+      JSON.stringify({ path: url.pathname, code: error?.cause?.code || error?.code || null }));
+    return await undiciFetch(target, { ...init, dispatcher: proxyDispatcher });
+  }
 }
 const ALLOWED = new Set(['search', 'videos', 'videos/rate', 'channels', 'playlistItems', 'playlists', 'subscriptions']);
 const TYPES = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp', '.json':'application/json; charset=utf-8' };
