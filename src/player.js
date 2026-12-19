@@ -226,7 +226,8 @@ export async function mountPlayer(root, id) {
         const routeParam = localStorage.getItem('veyro:vpn') === 'on' ? '&route=proxy' : '';
         activeUrls = supported.map(s => ({
           label: s.quality || 'Авто',
-          url: '/api/stream?url=' + encodeURIComponent(s.url) + routeParam,
+          url: '/api/stream?url=' + encodeURIComponent(s.url) +
+            (s.instance ? '&instance=' + encodeURIComponent(s.instance) : '') + routeParam,
           provider,
           instance: s.instance || '',
           isHls: /hls|mpegurl/i.test(String(s.container || ''))
