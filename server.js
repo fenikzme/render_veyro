@@ -33,6 +33,7 @@ const server = http.createServer(async (req, res) => {
       const safeHttps = value => { try { const u = new URL(value); return u.protocol === 'https:' ? u : null; } catch { return null; } };
       const getJson = async (target, ms=9000) => { const r = await fetch(target, { headers:{Accept:'application/json'}, signal:AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('Upstream HTTP ' + r.status); return r.json(); };
       const instances = [];
+      let lastError = 'No candidate instances found.';
       if (provider === 'invidious') {
         // Known public instance with a working API and HLS endpoint; keep it as a fallback if the directory is unreachable.
         instances.push('https://yt.chocolatemoo53.com');
@@ -43,7 +44,7 @@ const server = http.createServer(async (req, res) => {
             const meta = entry[1] || {}, base = safeHttps(meta.uri || ('https://' + entry[0]));
             if (base && meta.type === 'https' && meta.api !== false) instances.push(base.origin);
           }
-        } catch {}
+        } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       } else {
         if (process.env.PIPED_INSTANCES) instances.push(...process.env.PIPED_INSTANCES.split(','));
         try {
@@ -52,7 +53,7 @@ const server = http.createServer(async (req, res) => {
             const base = safeHttps(typeof item === 'string' ? item : (item.api_url || item.apiUrl || item.url));
             if (base) instances.push(base.origin);
           }
-        } catch {}
+        } catch (error) { lastError = 'Instance directory: ' + (error.message || 'request failed'); }
       }
       const bases = [...new Set(instances.map(safeHttps).filter(Boolean).map(u => u.origin))].slice(0, 7);
       for (const base of bases) {
@@ -70,9 +71,9 @@ const server = http.createServer(async (req, res) => {
             streams.push({ provider, url: data.hlsUrl, quality: 'Авто · HLS', container: 'HLS' });
           }
           if (streams.length) return send(res, 200, { provider, streams });
-        } catch {}
+        } catch (error) { lastError = base + ': ' + (error.message || 'request failed'); }
       }
-      return send(res, 502, { error: { message: 'Нет доступного потока от ' + provider + '. Инстансы не ответили или не предоставили совместимый формат.' } });
+      return send(res, 502, { error: { message: 'Нет доступного потока от ' + provider + '.', detail: lastError } });
     }
     if (url.pathname === '/api/image') {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
