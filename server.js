@@ -58,55 +58,6 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/proxy-status') {
       return send(res, 200, { configured: Boolean(process.env.YOUTUBE_API_KEY), mode: 'render-media-gateway', mediaGatewayAvailable: true, outboundProxyConfigured: Boolean(OUTBOUND_PROXY_URL), vpnAvailable: Boolean(proxyDispatcher), outboundProxyMode: OUTBOUND_PROXY_URL ? 'configured' : 'direct', message: process.env.YOUTUBE_API_KEY ? 'YouTube Data API proxy is configured.' : 'Set YOUTUBE_API_KEY in Render environment variables.' });
     }
-    if (url.pathname === '/api/proxy-candidate-check') {
-      if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
-      if (process.env.PROXY_TEST_ENABLED !== 'true') return send(res, 404, { error: { message: 'Not found.' } });
-      const candidates = (process.env.PROXY_TEST_URLS || '').split(',').map(value => value.trim()).filter(Boolean).slice(0, 12);
-      if (!candidates.length) return send(res, 503, { error: { message: 'No proxy candidates configured.' } });
-      const results = await Promise.all(candidates.map(async (candidate, index) => {
-        let dispatcher;
-        const started = Date.now();
-        try {
-          const proxyUrl = new URL(candidate);
-          if (!['http:', 'https:'].includes(proxyUrl.protocol) || !proxyUrl.hostname || !proxyUrl.port) throw new Error('Unsupported proxy URL');
-          dispatcher = new ProxyAgent(candidate);
-          const probe = await undiciFetch('https://api.ipify.org?format=json', { dispatcher, headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
-          if (!probe.ok) throw new Error('IP probe HTTP ' + probe.status);
-          const ipData = await probe.json().catch(() => ({}));
-          if (!ipData.ip) throw new Error('IP probe returned no address');
-          let providerStatus = 0, streamStatus = 0, streamCount = 0;
-          const providers = [
-            'https://api.piped.private.coffee/streams/dQw4w9WgXcQ',
-            'https://pipedapi.adminforge.de/streams/dQw4w9WgXcQ',
-            'https://inv.nadeko.net/api/v1/videos/dQw4w9WgXcQ?local=true'
-          ];
-          for (const endpoint of providers) {
-            try {
-              const api = await undiciFetch(endpoint, { dispatcher, headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
-              providerStatus = api.status;
-              const type = api.headers.get('content-type') || '';
-              if (!api.ok || !type.includes('json')) { await api.body?.cancel(); continue; }
-              const data = await api.json();
-              const stream = (data.videoStreams || data.formatStreams || []).find(item => item && item.url && !item.videoOnly && !/lbry/i.test(String(item.quality || item.qualityLabel || item.container || ''))) || (data.hlsUrl ? { url: data.hlsUrl } : null);
-              streamCount = (data.videoStreams || data.formatStreams || []).length || (data.hlsUrl ? 1 : 0);
-              if (!stream?.url) continue;
-              const media = await undiciFetch(stream.url, { dispatcher, method: 'GET', headers: { Range: 'bytes=0-0', Accept: '*/*' }, signal: AbortSignal.timeout(6000) });
-              streamStatus = media.status;
-              await media.body?.cancel();
-              if (media.ok || media.status === 206) {
-                return { index, ok: true, latencyMs: Date.now() - started, providerStatus, streamStatus, streamCount };
-              }
-            } catch {}
-          }
-          return { index, ok: false, latencyMs: Date.now() - started, providerStatus, streamStatus, streamCount, error: 'HTTPS proxy connected, but no test video stream passed.' };
-        } catch (error) {
-          return { index, ok: false, latencyMs: Date.now() - started, error: error?.message || 'Proxy test failed.' };
-        } finally {
-          try { await dispatcher?.close(); } catch {}
-        }
-      }));
-      return send(res, 200, { tested: results.length, results });
-    }
     if (url.pathname === '/api/route-check') {
       if (req.method !== 'GET') return send(res, 405, { error: { message: 'Method not allowed.' } });
       const route = url.searchParams.get('route') === 'proxy' ? 'proxy' : 'direct';
