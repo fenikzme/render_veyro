@@ -6,6 +6,7 @@ import {mountPlayer} from './player.js';
 const $ = s => document.querySelector(s);
 const content = $('#content'), title = $('#pageTitle'), eyebrow = $('#eyebrow'), notice = $('#notice');
 let page = 'home', activeVideo = null, activeChannel = null, searchText = '', nextPage = null;
+let signedInUser = null;
 let playlistsCache = [], subsCache = [], googleLoaded = false;
 let saved = new Set(JSON.parse(localStorage.getItem('veyro:saved') || '[]'));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -74,11 +75,67 @@ async function settings() {
   content.innerHTML = '<section class="settings-page"><div class="settings-card vpn-settings-card"><div class="settings-card-head"><div class="settings-icon purple">◈</div><div><h3>Встроенный VPN Veyro</h3><p>Облачная маршрутизация запросов через выбранный серверный узел</p></div><span class="status-pill" id="vpnSettingsStatus">Проверяем…</span></div><div class="route-detail"><span>Режим</span><b>' + (vpnEnabled() ? 'Включён' : 'Выключен') + '</b></div><div class="route-detail"><span>Выходной узел</span><b>Render → настроенный прокси</b></div><p class="download-note">Режим влияет на запросы YouTube API, поиск видеопотоков, передачу видео и миниатюры, обслуживаемые сервером Veyro. Он не меняет системные настройки Android и не туннелирует трафик других приложений или сайтов.</p><div class="settings-actions"><button id="vpnSettingsToggle" class="secondary-btn">' + (vpnEnabled() ? 'Выключить VPN' : 'Включить VPN') + '</button><button id="vpnCheckBtn" class="secondary-btn">Проверить узел</button></div></div><div class="settings-card"><div class="settings-card-head"><div class="settings-icon">◉</div><div><h3>YouTube Data API через Veyro Proxy</h3><p>Запросы метаданных проходят через сервер Veyro</p></div><span class="status-pill" id="proxyStatus">Проверяем…</span></div><p>API-ключ хранится на сервере Render в переменной <b>YOUTUBE_API_KEY</b>. Он не нужен в браузере и не сохраняется в localStorage.</p><div class="route-detail"><span>Маршрут API</span><b>/api/youtube/* → Google YouTube Data API</b></div><div class="route-detail"><span>Секрет API Key</span><b>Только сервер Render</b></div><label class="field-label" for="clientId">Google OAuth 2.0 Client ID</label><input class="settings-input" id="clientId" placeholder="Google OAuth Web Client ID" value="' + esc(c.clientId) + '"><div class="settings-actions"><button id="saveConfig">Сохранить OAuth Client ID</button><a href="https://dashboard.render.com/" target="_blank" rel="noreferrer">Render Environment Variables ↗</a><button class="secondary-btn" id="oauthLogin">' + (yt.isSignedIn() ? 'Аккаунт подключён' : 'Войти через Google') + '</button><button class="secondary-btn" id="logoutBtn">Отключить</button></div><p class="download-note">В Render добавьте YOUTUBE_API_KEY в Environment Variables и выполните Redeploy. Не публикуйте ключ в браузере или GitHub.</p></div><div class="settings-card"><div class="settings-card-head"><div class="settings-icon purple">◈</div><div><h3>Система маршрутизации</h3><p>Облачный видеошлюз Veyro</p></div><span class="status-pill ok">Серверный шлюз</span></div><p>' + esc(route.message) + '</p><div class="route-detail"><span>Что проксируется</span><b>Видеопотоки YouTube через Render Gateway</b></div><div class="route-detail"><span>Что не проксируется</span><b>Остальные сайты и системный трафик устройства</b></div><p class="download-note">Плеер получает совместимый видеопоток через Invidious/Piped, а затем передаёт его браузеру через /api/stream на Render. Внешнее соединение с источником выполняется с сервера Veyro (и через OUTBOUND_PROXY_URL, если он настроен). Это облачный шлюз только для видеоплеера, не VPN всего устройства.</p></div><div class="settings-card"><div class="settings-card-head"><div class="settings-icon amber">↓</div><div><h3>Скачивание через Vevioz</h3><p>Внешний Button SDK · форматы по доступности</p></div><span class="status-pill ok">SDK подключается</span></div><p>' + esc(dl.message) + '</p><div class="route-detail"><span>Передача данных аккаунта</span><b>Cookies и OAuth-токены не передаются</b></div><div class="route-detail"><span>Форматы и качество</span><b>Определяются ответом сервиса</b></div><p class="download-note">Скачивайте только материалы, которые разрешено сохранять.</p><div class="settings-actions"><a href="https://api.vevioz.com/" target="_blank" rel="noopener noreferrer">Документация Vevioz ↗</a></div></div><div class="settings-footer">Veyro Preview 0.5 · YouTube-клиент · Не связан с Google LLC.</div></section>';
   $('#saveConfig').onclick = () => { localStorage.setItem('veyro:clientId', $('#clientId').value.trim()); toast('OAuth Client ID сохранён.'); };
   $('#oauthLogin').onclick = login;
-  $('#logoutBtn').onclick = () => { yt.setToken(null); toast('Сессия отключена.'); };
+  $('#logoutBtn').onclick = logoutGoogle;
   try { const r = await fetch('/api/proxy-status',{cache:'no-store'}), status = await r.json(), pill = $('#proxyStatus'), vpnPill = $('#vpnSettingsStatus'); if (pill) { pill.textContent = status.configured ? 'API настроен' : 'Нужен серверный ключ'; pill.classList.toggle('ok', Boolean(status.configured)); } if (vpnPill) { vpnPill.textContent = status.vpnAvailable ? (vpnEnabled() ? 'VPN включён' : 'Узел готов') : 'Узел не настроен'; vpnPill.classList.toggle('ok', Boolean(status.vpnAvailable)); } } catch { if ($('#proxyStatus')) $('#proxyStatus').textContent = 'Сервер недоступен'; if ($('#vpnSettingsStatus')) $('#vpnSettingsStatus').textContent = 'Сервер недоступен'; }
 }
+function updateGoogleAccountUI() {
+  const button = $('#loginBtn');
+  if (!button) return;
+  if (signedInUser) {
+    const label = signedInUser.name || signedInUser.email || 'Google-аккаунт';
+    button.textContent = '● ' + label;
+    button.title = signedInUser.email || 'Аккаунт Google подключён';
+    button.classList.add('account-connected');
+  } else {
+    button.textContent = '↗ Войти';
+    button.title = 'Войти через Google';
+    button.classList.remove('account-connected');
+  }
+}
 function loadGoogle() { if (googleLoaded) return Promise.resolve(); return new Promise((resolve,reject) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = () => { googleLoaded = true; resolve(); }; s.onerror = () => reject(new Error('Не удалось загрузить Google Sign-In.')); document.head.append(s); }); }
-async function login() { const {clientId} = yt.config(); if (!clientId) { toast('Сначала укажите OAuth Client ID в настройках.'); settings(); return; } try { await loadGoogle(); const client = google.accounts.oauth2.initTokenClient({client_id:clientId,scope:'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl',callback:r => { if (r.access_token) { yt.setToken(r.access_token); $('#loginBtn').textContent = 'Аккаунт подключён'; toast('Google-аккаунт подключён.'); if (page === 'subscriptions') loadSubscriptions(); } else toast('Не удалось выполнить вход.'); }}); client.requestAccessToken(); } catch (e) { toast(e.message); } }
+async function login() {
+  const {clientId} = yt.config();
+  if (!clientId) { toast('Сначала укажите OAuth Client ID в настройках.'); settings(); return; }
+  try {
+    await loadGoogle();
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl',
+      callback: async response => {
+        if (!response.access_token) { toast(response.error_description || 'Не удалось выполнить вход.'); return; }
+        yt.setToken(response.access_token);
+        try {
+          const profileResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: 'Bearer ' + response.access_token },
+            cache: 'no-store'
+          });
+          if (!profileResponse.ok) throw new Error('Google не вернул данные профиля.');
+          signedInUser = await profileResponse.json();
+          updateGoogleAccountUI();
+          toast('Подключён аккаунт ' + (signedInUser.email || 'Google'));
+          if (page === 'subscriptions') loadSubscriptions();
+          if (page === 'playlists') loadPlaylists();
+          if (page === 'settings') settings();
+        } catch (error) {
+          yt.setToken(null);
+          signedInUser = null;
+          updateGoogleAccountUI();
+          toast(error.message || 'Не удалось загрузить профиль Google.');
+        }
+      }
+    });
+    // Force Google's native account chooser instead of silently reusing the last account.
+    client.requestAccessToken({ prompt: 'select_account' });
+  } catch (e) { toast(e.message); }
+}
+function logoutGoogle() {
+  const accessToken = yt.getAccessToken?.();
+  if (accessToken && window.google?.accounts?.oauth2?.revoke) google.accounts.oauth2.revoke(accessToken, () => {});
+  yt.setToken(null);
+  signedInUser = null;
+  updateGoogleAccountUI();
+  toast('Google-аккаунт отключён от Veyro.');
+}
 function explore() { setPage('explore'); content.innerHTML = '<div class="topic-chips">' + ['Музыка','Технологии','Игры','Наука','Документальные фильмы','Спорт','История'].map(x => '<button data-topic="' + x + '">' + x + '</button>').join('') + '</div><div class="empty-state"><div class="empty-icon">◈</div><h3>Найдите что-нибудь интересное</h3><p>Выберите тему или воспользуйтесь поиском YouTube.</p></div>'; }
 function navigate(p) { if (p === 'home') loadHome(); else if (p === 'explore') explore(); else if (p === 'subscriptions') loadSubscriptions(); else if (p === 'saved') loadSaved(); else if (p === 'playlists') loadPlaylists(); else if (p === 'settings') settings(); }
 document.addEventListener('error', e => {
@@ -129,7 +186,8 @@ document.addEventListener('click', async e => {
 });
 $('#searchForm').addEventListener('submit', e => { e.preventDefault(); doSearch($('#searchInput').value); });
 $('#region').addEventListener('change', loadHome);
-$('#loginBtn').onclick = login;
+$('#loginBtn').onclick = () => signedInUser ? settings() : login();
+updateGoogleAccountUI();
 checkVpnAvailability();
 const initialVideo = new URLSearchParams(location.search).get('v');
 if (initialVideo && /^[a-zA-Z0-9_-]{11}$/.test(initialVideo)) openVideo(initialVideo);
