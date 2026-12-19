@@ -134,7 +134,7 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('X-Veyro-Upstream-Status', String(upstream.status));
         res.setHeader('X-Veyro-Upstream-Host', finalUrl.hostname);
       }
-      const isHlsManifest = /mpegurl/i.test(upstreamType) || /\\.m3u8(?:$|\\?)/i.test(finalUrl.pathname);
+      const isHlsManifest = /mpegurl/i.test(upstreamType) || /\.m3u8(?:$|\?)/i.test(finalUrl.pathname);
       if (isHlsManifest && req.method !== 'HEAD') {
         const manifest = await upstream.text();
         const routeSuffix = wantsProxy(req, url) ? '&route=proxy' : '';
