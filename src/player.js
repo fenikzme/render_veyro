@@ -64,6 +64,7 @@ export async function mountPlayer(root, id) {
   let activeIndex = 0;
   let hls = null;
   let hlsQualityMode = false;
+  let selectedHlsQuality = -1;
   let hideControlsTimer = null;
   root.innerHTML = `
     <div class="veyro-player">
@@ -200,6 +201,7 @@ export async function mountPlayer(root, id) {
     audioSelect.disabled = true;
     audioSelect.innerHTML = '<option value="-1">Аудио встроено</option>';
     hlsQualityMode = false;
+    selectedHlsQuality = -1;
     source.textContent = 'Поиск источника';
     const failures = [];
     diag('Поиск источников начат');
@@ -276,7 +278,9 @@ export async function mountPlayer(root, id) {
               return '<option value="' + index + '">' + esc(height + bitrate) + '</option>';
             }).join('');
             quality.disabled = levels.length === 0;
-            quality.value = String(hls.currentLevel);
+            // Keep the user's Auto/manual choice stable. currentLevel is the
+            // rendition currently in the buffer, not the selected UI mode.
+            quality.value = String(selectedHlsQuality);
           };
           const renderAudioOptions = () => {
             if (!hls || destroyed) return;
@@ -424,10 +428,19 @@ export async function mountPlayer(root, id) {
       // Switch at the next fragment boundary. currentLevel forces an immediate
       // buffer flush and can leave mobile browsers stalled while the new level
       // is fetched; nextLevel preserves the already-buffered playback.
+      selectedHlsQuality = requestedLevel;
+      const requested = requestedLevel < 0 ? null : hls.levels?.[requestedLevel];
+      const requestedLabel = requestedLevel < 0 ? 'Авто' :
+        (requested?.height || 'уровень ' + requestedLevel) + 'p';
+      // loadLevel controls which rendition Hls.js fetches next without
+      // flushing the current buffer. nextLevel alone can leave some streams
+      // waiting forever after an ABR/manual transition, especially on mobile.
+      hls.loadLevel = requestedLevel;
       hls.nextLevel = requestedLevel;
+      quality.value = String(requestedLevel);
       diag('Запрошено переключение качества HLS', {
-        detail: requestedLevel < 0 ? 'Автоматическое качество' :
-          (hls.levels?.[requestedLevel]?.height || 'уровень ' + requestedLevel) + 'p'
+        detail: requestedLabel + ' · current=' + hls.currentLevel +
+          ' · load=' + hls.loadLevel + ' · next=' + hls.nextLevel
       });
       return;
     }
