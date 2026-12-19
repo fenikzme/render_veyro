@@ -7,7 +7,7 @@ export const isSignedIn = () => Boolean(token);
 async function request(path, params = {}, { method = 'GET', body, auth = false } = {}) {
   const url = new URL(`${BASE}/${path}`, window.location.origin);
   Object.entries(params).forEach(([name, value]) => { if (value !== undefined && value !== null) url.searchParams.set(name, String(value)); });
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json', 'X-Veyro-Route': localStorage.getItem('veyro:vpn') === 'on' ? 'proxy' : 'direct' };
   if (auth && token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
