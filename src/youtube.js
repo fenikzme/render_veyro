@@ -1,9 +1,13 @@
 const BASE = '/api/youtube';
 let token = null;
+let identityToken = null;
 export const config = () => ({ clientId: localStorage.getItem('veyro:clientId') || '' });
 export const setToken = value => { token = value || null; };
-export const isSignedIn = () => Boolean(token);
-export const getAccessToken = () => token;
+export const setIdentityToken = value => { identityToken = value || null; };
+export const isSignedIn = () => Boolean(identityToken || token);
+export const hasYouTubeAccess = () => Boolean(token);
+export const getAccessToken = () => token || identityToken;
+export const getYouTubeAccessToken = () => token;
 
 async function request(path, params = {}, { method = 'GET', body, auth = false } = {}) {
   const url = new URL(`${BASE}/${path}`, window.location.origin);
