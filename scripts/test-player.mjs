@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const baseUrl = (process.env.VEYRO_BASE_URL || 'https://veyro-pk4d.onrender.com').replace(/\\/$/, '');
+const baseUrl = (process.env.VEYRO_BASE_URL || 'https://veyro-pk4d.onrender.com').replace(/\/$/, '');
 const videoId = process.env.VEYRO_TEST_VIDEO_ID || 'h6PrQRL47nM';
 const timeoutMs = Number(process.env.VEYRO_TEST_TIMEOUT_MS || 120000);
 const startedAt = new Date().toISOString();
