@@ -98,13 +98,13 @@ const server = http.createServer(async (req, res) => {
         };
         const rewritten = manifest
           .replace(/URI="([^"]+)"/g, (match, value) => 'URI="' + relay(value) + '"')
-          .split(/\\r?\\n/)
+          .split(/\r?\n/)
           .map(line => {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#')) return line;
             return relay(trimmed);
           })
-          .join('\\n');
+          .join('\n');
         res.writeHead(upstream.status, {
           'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
           'Cache-Control': 'no-store',
