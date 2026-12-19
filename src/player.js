@@ -470,6 +470,7 @@ export async function mountPlayer(root, id) {
                             const nextStatus = nextData?.response?.code || nextData?.networkDetails?.status;
                             setOverlay('Не удалось подключить резервный поток',
                               (nextData?.details || 'Ошибка HLS') + (nextStatus ? ' · HTTP ' + nextStatus : ''), true);
+                            showNativeFallbackOption('Резервный HLS-источник тоже не сработал.');
                           }
                         });
                         nextHls.loadSource(activeUrls[following].url);
@@ -480,6 +481,7 @@ export async function mountPlayer(root, id) {
                     }
                     setOverlay('Не удалось воспроизвести HLS-поток',
                       retryData?.details || 'Резервные источники также отклонили запрос.', true);
+                    showNativeFallbackOption('Резервные HLS-источники не сработали.');
                   }
                 });
                 fallback.loadSource(activeUrls[nextIndex].url);
@@ -549,6 +551,7 @@ export async function mountPlayer(root, id) {
     source.textContent = 'Нет доступного источника';
     setOverlay('Серверные источники не отдали поток',
       failures.join(' · ') || 'Попробуйте повторить подключение позже.', true);
+    showNativeFallbackOption('Ни один источник Veyro не ответил.');
   }
 
   play.addEventListener('click', togglePlay);
@@ -564,6 +567,7 @@ export async function mountPlayer(root, id) {
     startupTimer = null;
     overlay.hidden = true;
     retry.hidden = true;
+    nativeFallbackButton.hidden = true;
   };
   video.addEventListener('loadeddata', revealReadyPlayer);
   video.addEventListener('canplay', revealReadyPlayer);
@@ -653,6 +657,7 @@ export async function mountPlayer(root, id) {
         setOverlay('Не удалось загрузить выбранное качество',
           (data?.details || 'Ошибка HLS') + (status ? ' · HTTP ' + status : '') +
           '. Попробуйте другое качество.', true);
+        showNativeFallbackOption('Выбранное качество не загрузилось.');
       });
       replacement.on(window.Hls.Events.MANIFEST_PARSED, () => {
         if (destroyed || hls !== replacement) return;
